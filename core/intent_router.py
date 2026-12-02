@@ -1,0 +1,53 @@
+"""Recognize supported desktop commands directly from user input."""
+
+import re
+from dataclasses import dataclass
+
+from security.permissions import ToolError
+from tools.browser import WEBSITES
+
+
+@dataclass(frozen=True)
+class ToolRequest:
+    """A desktop tool name and its optional text input."""
+
+    name: str
+    argument: str = ""
+
+
+_APPS = {"vscode": "vs code", "visual studio code": "vs code", "explorer": "file explorer"}
+_METRICS = {
+    "battery": {"battery", "battery percentage", "battery status"},
+    "storage": {"storage", "available storage", "disk space", "free disk space"},
+    "processes": {"running apps", "running processes", "which applications are running"},
+    "health": {"system status", "system health", "cpu usage", "ram usage", "cpu and ram"},
+}
+
+
+def route(text: str) -> ToolRequest | None:
+    """Return an approved request, or leave ordinary text with the chat model."""
+    text = re.sub(r"^(?:hey\s+)?leo(?:\s*[,!:]\s*|\s+)", "", text.strip(), flags=re.I)
+    text = text.strip().rstrip(".?!").strip()
+    normalized = " ".join(text.lower().split())
+    if normalized == "/desktop":
+        return ToolRequest("help")
+    if normalized in {"screenshot", "take a screenshot", "take screenshot"}:
+        return ToolRequest("screenshot")
+    if normalized.startswith("open "):
+        target = normalized.removeprefix("open ")
+        if target in {"my project folder", "project folder", "leo folder"}:
+            return ToolRequest("project_folder")
+        if target in WEBSITES:
+            return ToolRequest("website", target)
+        return ToolRequest("application", _APPS.get(target, target))
+    match = re.fullmatch(r"(?:find files? (?:named|matching)|search for)\s+(.+)", text, re.I)
+    if match:
+        query = re.sub(r"^my\s+", "", match[1].strip(), flags=re.I)
+        return ToolRequest("file_search", query.strip("\"'"))
+    metric = re.sub(r"^(?:(?:what is|check|show me|tell me)\s+)?(?:my\s+)?", "", normalized)
+    for key, aliases in _METRICS.items():
+        if metric in aliases:
+            return ToolRequest("system_info", key)
+    if normalized.startswith(("/run", "/exec")):
+        raise ToolError("Shell execution is unavailable. Enter /desktop for supported actions.")
+    return None

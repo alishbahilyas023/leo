@@ -1,0 +1,36 @@
+"""Launch the PySide6 LEO desktop application."""
+
+import argparse
+import sys
+from pathlib import Path
+
+from config import DEFAULT_MODEL
+from llm.ollama_client import OllamaClient, OllamaError
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Start the Qt window with the existing local Qwen client."""
+    parser = argparse.ArgumentParser(description="Open the LEO desktop assistant.")
+    parser.add_argument("--model", default=DEFAULT_MODEL, help="installed local Qwen tag")
+    args = parser.parse_args(argv)
+    try:
+        client = OllamaClient(args.model)
+        from PySide6.QtWidgets import QApplication
+        from desktop.session import DesktopSession
+        from desktop.window import LeoWindow
+    except ImportError:
+        print("Install requirements-gui.txt in LEO's virtual environment.", file=sys.stderr)
+        return 1
+    except OllamaError as exc:
+        parser.error(str(exc))
+    application = QApplication([sys.argv[0]])
+    application.setApplicationName("LEO")
+    application.setStyle("Fusion")
+    application.setStyleSheet(Path(__file__).with_name("theme.qss").read_text(encoding="utf-8"))
+    window = LeoWindow(DesktopSession(client))
+    window.show()
+    return application.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

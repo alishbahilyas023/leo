@@ -1,0 +1,131 @@
+"""Headless tests of the Qt interface and its worker boundaries."""
+
+import os
+import unittest
+from threading import Event
+from unittest.mock import Mock, patch
+
+try:
+    from PySide6.QtCore import QTimer
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLineEdit
+except ImportError:
+    QApplication = None
+else:
+    from desktop.session import DesktopSession
+    from desktop.window import LeoWindow
+
+
+@unittest.skipIf(QApplication is None, "Install requirements-gui.txt for Qt tests")
+class GuiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        cls.app = QApplication.instance() or QApplication(["LEO test"])
+
+    def setUp(self):
+        self.client = Mock(model="qwen2.5:1.5b")
+        self.client.chat.return_value = "Hello from Qwen."
+        self.session = DesktopSession(self.client)
+        self.window = LeoWindow(self.session)
+        self.window.show()
+        self.addCleanup(self.close_window)
+        self.wait_until(
+            lambda: self.window.worker is None and self.window.model_status.text().endswith("ready")
+        )
+
+    def wait_until(self, condition):
+        for _ in range(300):
+            if condition():
+                return
+            QTest.qWait(10)
+        self.fail("The desktop operation did not finish")
+
+    def close_window(self):
+        self.window.close()
+        self.wait_until(lambda: self.window.worker is None)
+
+    def test_chat_runs_off_ui_thread_and_sidebar_remains_usable(self):
+        release = Event()
+        self.addCleanup(release.set)
+        self.client.chat.side_effect = lambda _: release.wait(2) and "The result."
+        self.window.prompt.setText("Hello")
+        self.window.send.click()
+        self.window.nav_buttons[3].click()
+        self.assertEqual(self.window.pages.currentIndex(), 3)
+        self.assertIsNotNone(self.window.worker)
+        release.set()
+        self.wait_until(lambda: self.window.worker is None)
+        self.assertIn("The result.", self.window.history.toPlainText())
+
+    def test_hold_to_talk_dispatches_transcript_and_speaks_reply(self):
+        def recording(release, *, timeout):
+            release.wait(1)
+            return b"captured"
+
+        with (
+            patch("desktop.window.Microphone") as mic,
+            patch.object(self.session, "transcribe", return_value="Hello from microphone") as transcript,
+            patch("desktop.window.speak") as speak,
+        ):
+            mic.return_value.record_until.side_effect = recording
+            self.window.language.setCurrentText("Urdu")
+            self.window._start_record()
+            self.wait_until(lambda: mic.return_value.record_until.called)
+            self.window._release_record()
+            self.wait_until(lambda: self.window.worker is None)
+        transcript.assert_called_once_with(b"captured", "Urdu")
+        self.assertIn("You · voice\nHello from microphone", self.window.history.toPlainText())
+        self.assertIn("Hello from Qwen.", self.window.history.toPlainText())
+        self.assertEqual(speak.call_args.args, ("Hello from Qwen.",))
+
+    def test_wake_can_be_disarmed(self):
+        with patch("desktop.window.listen_for_wake_word") as wake:
+            wake.side_effect = lambda *, cancel: cancel.wait(2) and False
+            self.window.wake.setChecked(True)
+            self.wait_until(lambda: wake.called)
+            self.assertIn("Listening", self.window.status.text())
+            self.window.wake.setChecked(False)
+            self.wait_until(lambda: self.window.worker is None)
+        self.assertEqual(wake.call_count, 1)
+
+    def test_typed_chat_pauses_and_rearms_wake_mode(self):
+        with patch("desktop.window.listen_for_wake_word") as wake:
+            wake.side_effect = lambda *, cancel: cancel.wait(2) and False
+            self.window.wake.setChecked(True)
+            self.wait_until(lambda: wake.call_count == 1)
+            self.window.prompt.setText("Typed while listening")
+            self.window.send.click()
+            self.wait_until(lambda: wake.call_count == 2)
+            self.assertIn("Hello from Qwen.", self.window.history.toPlainText())
+            self.window.wake.setChecked(False)
+            self.wait_until(lambda: self.window.worker is None)
+
+    def test_sensitive_action_requires_typed_yes(self):
+        def ask_for_confirmation(_, confirm):
+            return "approved" if confirm("Sensitive action") else "declined"
+
+        def approve():
+            dialog = QApplication.activeModalWidget()
+            if dialog is None:
+                QTimer.singleShot(10, approve)
+                return
+            buttons = dialog.findChild(QDialogButtonBox)
+            ok = buttons.button(QDialogButtonBox.StandardButton.Ok)
+            self.confirm_was_disabled = not ok.isEnabled()
+            dialog.findChild(QLineEdit).setText("yes")
+            ok.click()
+
+        with patch.object(self.session, "respond", side_effect=ask_for_confirmation):
+            self.window.command("/memory backup", "memory")
+            QTimer.singleShot(10, approve)
+            self.wait_until(lambda: self.window.worker is None)
+        self.assertTrue(self.confirm_was_disabled)
+        self.assertEqual(self.window.memory_output.toPlainText(), "approved")
+
+    def test_existing_integration_is_available_on_its_page(self):
+        with patch("desktop.session.handle_github", return_value="owner/project") as github:
+            self.window.command("/github repos", "integrations")
+            self.wait_until(lambda: self.window.worker is None)
+        github.assert_called_once_with("repos")
+        self.assertEqual(self.window.integration_output.toPlainText(), "owner/project")
