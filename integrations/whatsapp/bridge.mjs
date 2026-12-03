@@ -11,6 +11,7 @@ import qrcode from "qrcode-terminal";
 import imageQr from "qrcode";
 import { openJournal } from "./journal.mjs";
 import { startWebhook } from "./local-api.mjs";
+import { askPhone } from "./pairing.mjs";
 import { collectVoice, messageHandler, userJid, voiceMediaHost } from "./messages.mjs";
 
 const project = fileURLToPath(new URL("../../", import.meta.url));
@@ -19,6 +20,7 @@ const silent = { level: "silent", child: () => silent };
 for (const level of ["trace", "debug", "info", "warn", "error", "fatal"]) silent[level] = () => {};
 
 async function main() {
+    const usePairingCode = process.argv.includes("--pair-code");
     if (!process.env.LOCALAPPDATA) throw new Error("Windows Local AppData is required for WhatsApp credentials.");
     const root = join(process.env.LOCALAPPDATA, "LEO", "whatsapp");
     const auth = join(root, "auth");
@@ -72,6 +74,8 @@ async function main() {
             return;
         }
         const { state, saveCreds } = await useMultiFileAuthState(auth);
+        const phoneNumber = usePairingCode && !state.creds.registered ? await askPhone() : null;
+        let pairingRequested = false;
 
         function ownJids(socket) {
             return new Set([socket.user?.id, socket.user?.lid, socket.user?.phoneNumber,
@@ -123,7 +127,19 @@ async function main() {
             });
             socket.ev.on("connection.update", ({ connection, qr, lastDisconnect }) => {
                 if (stopped || current !== socket) return;
-                if (qr) {
+                if (qr && phoneNumber && !pairingRequested && !state.creds.registered) {
+                    pairingRequested = true;
+                    void socket.requestPairingCode(phoneNumber).then(code => {
+                        if (stopped || current !== socket || ready) return;
+                        console.log(`LEO pairing code: ${code}`);
+                        console.log("On your phone: Linked devices → Link a device → Link with phone number instead.");
+                    }).catch(() => {
+                        if (stopped || current !== socket) return;
+                        report("Could not request a pairing code. Restart and check the number and connection.");
+                        shutdown(1);
+                    });
+                }
+                if (qr && !usePairingCode) {
                     console.log("On your phone, open WhatsApp → Linked devices → Link a device and scan this QR.");
                     qrcode.generate(qr, { small: true });
                     const generation = ++qrGeneration;

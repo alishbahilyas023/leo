@@ -5,12 +5,19 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { generateWAMessageFromContent } from "@whiskeysockets/baileys";
 import { openJournal } from "./journal.mjs";
+import { normalizePhone } from "./pairing.mjs";
 import { classify, collectVoice, MAX_VOICE_BYTES, messageHandler, userJid, voiceMediaHost } from "./messages.mjs";
 
 const now = 1_800_000_000;
 const phone = "15551234567@s.whatsapp.net";
 const lid = "321@lid";
 const self = new Set([phone, lid]);
+
+test("phone pairing accepts international numbers and rejects local numbers", () => {
+    assert.equal(normalizePhone("+92 300-1234567"), "923001234567");
+    assert.throws(() => normalizePhone("03001234567"), /country code/);
+    assert.throws(() => normalizePhone("+92 300 1234567 x5"), /country code/);
+});
 
 function message(id, content, key = {}, timestamp = now) {
     return { key: { id, fromMe: true, remoteJid: phone, ...key }, messageTimestamp: timestamp, message: content };

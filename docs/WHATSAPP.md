@@ -17,6 +17,10 @@ The first launch shows a QR code in the terminal. On your phone, go to **WhatsAp
 
 Pairing credentials and hashed message identifiers live in `%LOCALAPPDATA%\LEO\whatsapp`. Later launches reuse the linked-device session. To disconnect, remove the linked device on your phone. If WhatsApp ends the link and the bridge keeps reporting it, stop the bridge and move the old `auth` folder out of `%LOCALAPPDATA%\LEO\whatsapp` before pairing again. Keep that folder and the pairing QR private. Baileys is a third-party WhatsApp Web client. [Baileys source and security guidance](https://github.com/WhiskeySockets/Baileys/security)
 
+## Pair without scanning
+
+Stop the running bridge and start it with `npm.cmd start --prefix integrations/whatsapp -- --pair-code`. Enter your own WhatsApp number with its country code in the terminal. On your phone, choose **Linked devices → Link a device → Link with phone number instead** and enter the eight-character code shown by LEO. Keep the phone number and code out of chat.
+
 ## Scan a full-size QR
 
 If the terminal QR is hard to scan, keep the bridge running and open its full-size pairing image from a second PowerShell window:
