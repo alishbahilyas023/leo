@@ -19,13 +19,13 @@ def has_local_model(directory=MODEL_DIR) -> bool:
 
 
 class Transcriber:
-    """Load the local multilingual base model on the CPU when first needed."""
+    """Cache local Faster-Whisper models for English and optional legacy modes."""
 
     def __init__(self) -> None:
         self._models = {}
 
-    def transcribe(self, audio: "str | ndarray", language: str | None, *, endpointed=False) -> str:
-        """Transcribe a decoded waveform or an audio file path."""
+    def load(self, language: str | None):
+        """Load a CPU INT8 model once for the requested language."""
         directory = MODEL_DIR if language == "en" else BASE_DIR
         if not has_local_model(directory):
             extra = "" if language == "en" else " --multilingual"
@@ -37,7 +37,15 @@ class Transcriber:
                 self._models[directory] = WhisperModel(
                     str(directory), device="cpu", compute_type="int8", cpu_threads=2
                 )
-            segments, _ = self._models[directory].transcribe(
+            return self._models[directory]
+        except Exception as exc:
+            raise VoiceError(f"Could not load the local speech model. {exc}") from exc
+
+    def transcribe(self, audio: "str | ndarray", language: str | None, *, endpointed=False) -> str:
+        """Transcribe a decoded waveform or an audio file path."""
+        model = self.load(language)
+        try:
+            segments, _ = model.transcribe(
                 audio, language=language, beam_size=1, vad_filter=not endpointed,
                 temperature=0.0,
                 condition_on_previous_text=False,

@@ -35,6 +35,8 @@ class VoiceTiming:
     def __init__(self):
         self.start = perf_counter()
         self.events = {}
+        self.transcript_engine = None
+        self.stt_attempts = []
         self.lock = Lock()
         self.state = State.IDLE
 
@@ -58,7 +60,8 @@ class VoiceTiming:
             events[name] = {"utc": utc, "elapsed_ms": round((clock - self.start) * 1000, 1),
                             "since_previous_ms": round((clock - previous) * 1000, 1)}
             previous = clock
-        return {"outcome": outcome, "events": events}
+        return {"outcome": outcome, "events": events, "transcript_engine": self.transcript_engine,
+                "stt_attempts": list(self.stt_attempts)}
 
     def log(self, outcome):
         try:

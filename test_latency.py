@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 from core.assistant import Assistant
 from llm.ollama_client import OllamaClient, OllamaError
-from voice.endpoint import Endpoint
+from voice.endpoint import AudioFrame, Endpoint, Utterance
 from voice.latency import State, VoiceTiming
 from voice.streaming import Sentences
 
@@ -14,26 +14,37 @@ from voice.streaming import Sentences
 class LatencyTests(unittest.TestCase):
     def test_endpoint_retains_preroll_and_tolerates_short_pauses(self):
         detected = Mock()
-        endpoint = Endpoint(500, detected)
+        sent = Mock()
+        endpoint = Endpoint(500, detected, sent)
+        timestamps = iter(range(100))
+
+        def feed(pcm, probability):
+            return endpoint.feed(AudioFrame(next(timestamps) * .032, pcm), probability)
+
         for _ in range(12):
-            endpoint.feed(b"pre", 0.1)
-        endpoint.feed(b"first", 0.8)
-        endpoint.feed(b"second", 0.8)
-        for _ in range(10):
-            self.assertFalse(endpoint.feed(b"pause", 0.1))
-        self.assertFalse(endpoint.feed(b"resume", 0.9))
+            feed(b"pre", 0.1)
+        feed(b"first", 0.8)
+        feed(b"second", 0.8)
         for _ in range(15):
-            self.assertFalse(endpoint.feed(b"silence", 0.1))
-        self.assertTrue(endpoint.feed(b"last", 0.1))
-        self.assertTrue(endpoint.audio.startswith(b"pre"))
-        self.assertIn(b"firstsecond", endpoint.audio)
+            self.assertFalse(feed(b"pause", 0.1))
+        self.assertFalse(feed(b"resume", 0.9))
+        for _ in range(15):
+            self.assertFalse(feed(b"silence", 0.1))
+        self.assertTrue(feed(b"last", 0.1))
+        utterance = Utterance(tuple(endpoint.frames), 1.0)
+        self.assertTrue(utterance.pcm.startswith(b"pre"))
+        self.assertIn(b"firstsecond", utterance.pcm)
+        self.assertTrue(utterance.pcm.endswith(b"last"))
+        self.assertEqual(tuple(frame for call in sent.call_args_list for frame in call.args[0]), utterance.frames)
+        self.assertEqual(sorted(frame.timestamp for frame in utterance.frames),
+                         [frame.timestamp for frame in utterance.frames])
         detected.assert_called_once()
 
     def test_silence_alone_does_not_trigger(self):
         endpoint = Endpoint()
-        for _ in range(30):
-            self.assertFalse(endpoint.feed(b"quiet", 0.1))
-        self.assertFalse(endpoint.audio)
+        for index in range(30):
+            self.assertFalse(endpoint.feed(AudioFrame(index * .032, b"noise"), 0.54 if index % 2 else 0.1))
+        self.assertFalse(endpoint.frames)
 
     def test_sentence_split_waits_for_decimals_and_abbreviations(self):
         sentences = Sentences()

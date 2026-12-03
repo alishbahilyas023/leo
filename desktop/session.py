@@ -16,6 +16,7 @@ from memory.database import MemoryStoreError
 from memory.memory_manager import Memory
 from security.permissions import ToolError
 from voice.audio_manager import VoiceSettings
+from voice.dual_stt import DualSTT
 from voice.speech_to_text import Transcriber
 
 
@@ -28,6 +29,7 @@ class DesktopSession:
         self.memory = Memory()
         self.gmail = GmailCommands(client)
         self.transcriber = Transcriber()
+        self.dual_stt = DualSTT()
         self.roots: tuple[Path, ...] = ()
 
     def add_root(self, folder: str) -> str:

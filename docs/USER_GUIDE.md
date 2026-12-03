@@ -2,6 +2,8 @@
 
 ## Desktop app
 
+In English, LEO uses NVIDIA Parakeet when configured and ready, with automatic Whisper fallback. **NVIDIA finalization** controls the wait after capture ends. **Whisper timeout** controls how long fallback can take. NVIDIA's provisional text appears while speaking. The final transcript enters chat after both capture and selection finish. [Engine setup and timings](DUAL_STT.md)
+
 Run `.\.venv\Scripts\python.exe -m desktop.app` and enter a message in **Chat**. **Hold to talk** records until you release the button, up to 15 seconds. The transcript appears in chat, then the answer is spoken if voice replies are enabled.
 
 Click **Hey LEO** to arm continuous listening. Say the phrase, then wait for “say your request now.” Recording stops after roughly half a second of silence once speech has started. It retains 320 ms of audio before the detected speech onset. The app waits up to five seconds for speech and caps recording at 15 seconds. Listening rearms after the reply and pauses during processing and playback. Click **Hey LEO** again or **Stop voice** to release the microphone or interrupt the reply. Typed chat can temporarily pause an armed listener. Voice capture is off at startup.

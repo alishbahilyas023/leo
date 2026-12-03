@@ -28,6 +28,8 @@ Text chat and unit tests use the standard library. The explicit virtual-environm
 
 ## Voice setup
 
+English desktop voice can use local NVIDIA Parakeet when a compatible CUDA runtime and checkpoint are configured. LEO uses Whisper on computers without CUDA. [Optional GPU setup](DUAL_STT.md#optional-nvidia-setup)
+
 Use the same virtual environment to install the microphone, transcription, and speech packages. Download the English-only model once while online.
 
 ```powershell

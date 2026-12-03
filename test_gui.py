@@ -30,6 +30,7 @@ class GuiTests(unittest.TestCase):
         self.client = Mock(model="qwen2.5:1.5b")
         self.client.chat.return_value = "Hello from Qwen."
         self.session = DesktopSession(self.client)
+        self.enterContext(patch.object(self.session.dual_stt, "prepare"))
         self.window = LeoWindow(self.session)
         self.enterContext(patch.object(self.window.playback, "warm"))
         self.window.show()
@@ -84,7 +85,7 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(speak.call_args.args, ("Hello from Qwen.",))
 
     def test_wake_can_be_disarmed(self):
-        with patch("desktop.window.listen_for_wake_word") as wake:
+        with patch("desktop.window.listen_for_wake_word") as wake, patch("desktop.window.record_speech") as capture:
             wake.side_effect = lambda *, cancel: cancel.wait(2) and False
             self.window.wake.setChecked(True)
             self.wait_until(lambda: wake.called)
@@ -92,6 +93,54 @@ class GuiTests(unittest.TestCase):
             self.window.wake.setChecked(False)
             self.wait_until(lambda: self.window.worker is None)
         self.assertEqual(wake.call_count, 1)
+        capture.assert_not_called()
+
+    def test_wake_transcript_dispatches_to_qwen_once(self):
+        from time import monotonic
+        from voice.dual_stt import Transcript
+        from voice.endpoint import AudioFrame, Utterance
+
+        active_turn = Mock()
+        active_turn.select.return_value = Transcript("What time is it?", "whisper")
+        thinking, release = Event(), Event()
+        self.addCleanup(release.set)
+
+        def stream(*_):
+            thinking.set()
+            release.wait(2)
+            yield "A test reply."
+
+        self.client.stream_chat.side_effect = stream
+        self.window.speech.setChecked(False)
+
+        def capture(*_, on_listening, on_frames, **kwargs):
+            on_listening()
+            frames = (AudioFrame(monotonic(), b"\0" * 1024),)
+            on_frames(frames)
+            return Utterance(frames, monotonic())
+
+        calls = []
+
+        def wake(*, cancel):
+            calls.append(True)
+            return True if len(calls) == 1 else cancel.wait(2) and False
+
+        with (
+            patch.object(self.session.dual_stt, "turn", return_value=active_turn),
+            patch("desktop.window.listen_for_wake_word", side_effect=wake),
+            patch("desktop.window.record_speech", side_effect=capture) as microphone,
+        ):
+            self.window.wake.setChecked(True)
+            self.wait_until(thinking.is_set)
+            self.assertEqual(len(calls), 1)
+            release.set()
+            self.wait_until(lambda: len(calls) == 2)
+            self.window.wake.setChecked(False)
+            self.wait_until(lambda: self.window.worker is None)
+        microphone.assert_called_once()
+        active_turn.select.assert_called_once()
+        self.client.stream_chat.assert_called_once()
+        self.assertIn("A test reply.", self.window.history.toPlainText())
 
     def test_typed_chat_pauses_and_rearms_wake_mode(self):
         with patch("desktop.window.listen_for_wake_word") as wake:
