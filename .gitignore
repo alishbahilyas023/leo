@@ -5,3 +5,4 @@ __pycache__/
 .voice-models/
 /data/logs/
 /data/screenshots/
+node_modules/

@@ -1,0 +1,153 @@
+"""Private loopback webhook joining Baileys to LEO's local chat and voice stack."""
+
+import hmac
+import json
+import os
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
+from time import sleep
+
+from config import DEFAULT_MODEL
+from core.assistant import Assistant
+from integrations.whatsapp.audio import MAX_VOICE_BYTES, decode_note, synthesize_note
+from llm.ollama_client import OllamaClient, OllamaError
+from voice.microphone import VoiceError
+from voice.speech_to_text import Transcriber
+
+MAX_PROMPT_LENGTH = 4000
+
+
+class WhatsAppAssistant:
+    """Keep a separate short chat history with local inference and voice processing."""
+
+    def __init__(self, client: OllamaClient):
+        self.assistant = Assistant(client)
+        self.transcriber = Transcriber()
+
+    def text(self, question: str) -> str:
+        return self.assistant.ask(question)
+
+    def voice(self, audio: bytes) -> bytes:
+        text = self.transcriber.transcribe_pcm(decode_note(audio), "en", endpointed=True)
+        if not text:
+            raise VoiceError("LEO could not hear an English question in that note.")
+        answer = self.assistant.ask("Reply briefly in English for a voice note. " + text)
+        return synthesize_note(answer)
+
+
+def make_server(token: str, assistant: WhatsAppAssistant) -> HTTPServer:
+    """Bind a per-launch authenticated JSON/audio endpoint on loopback only."""
+    authorization = f"Bearer {token}".encode("ascii")
+
+    class Handler(BaseHTTPRequestHandler):
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(15)
+
+        def log_message(self, *_):
+            pass
+
+        def do_POST(self):
+            provided = self.headers.get("Authorization", "").encode("latin-1")
+            if not hmac.compare_digest(provided, authorization):
+                self.error(401, "Authorization is required.")
+                return
+            if self.path not in ("/v1/prompt", "/v1/voice"):
+                self.error(404, "Unknown webhook route.")
+                return
+            voice = self.path == "/v1/voice"
+            media = "audio/ogg" if voice else "application/json"
+            if self.headers.get_content_type() != media:
+                self.error(415, "Unexpected webhook content type.")
+                return
+            if self.headers.get("Transfer-Encoding") is not None:
+                self.error(400, "Use a fixed content length.")
+                return
+            length = self.headers.get("Content-Length", "")
+            if len(length) > 8 or not length.isascii() or not length.isdecimal():
+                self.error(400, "A content length is required.")
+                return
+            length = int(length)
+            if length > (MAX_VOICE_BYTES if voice else 24_000):
+                self.error(413, "This request exceeds the local size limit.")
+                return
+            try:
+                payload = self.rfile.read(length)
+                if len(payload) != length:
+                    raise ValueError("incomplete body")
+                if voice:
+                    self.respond(200, "audio/ogg; codecs=opus", assistant.voice(payload))
+                else:
+                    data = json.loads(payload)
+                    prompt = data.get("prompt") if isinstance(data, dict) else None
+                    if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > MAX_PROMPT_LENGTH:
+                        self.error(400, "Send a text question of 1–4000 characters.")
+                        return
+                    self.respond(200, "application/json", json.dumps(
+                        {"reply": assistant.text(prompt.strip())}, ensure_ascii=True,
+                    ).encode("utf-8"))
+            except OllamaError:
+                self.error(503, "Local Qwen is unavailable. Check that Ollama is running.")
+            except VoiceError as exc:
+                self.error(422, str(exc))
+            except ValueError:
+                self.error(400, "The webhook request could not be decoded.")
+            except OSError:
+                # The caller may have timed out or closed the local connection.
+                return
+
+        def error(self, status: int, message: str):
+            self.respond(status, "application/json", json.dumps({"error": message}).encode("utf-8"))
+
+        def respond(self, status: int, media: str, payload: bytes):
+            self.send_response(status)
+            self.send_header("Content-Type", media)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    return HTTPServer(("127.0.0.1", 0), Handler)
+
+
+def main() -> int:
+    token = os.environ.get("LEO_WHATSAPP_TOKEN", "")
+    if len(token) != 64 or any(char not in "0123456789abcdef" for char in token):
+        print("Start the webhook through the LEO WhatsApp bridge.", file=sys.stderr)
+        return 1
+    try:
+        client = OllamaClient(DEFAULT_MODEL)
+        client.check_model()
+    except OllamaError:
+        print("Start Ollama and check that qwen2.5:1.5b is installed.", file=sys.stderr)
+        return 1
+    with make_server(token, WhatsAppAssistant(client)) as server:
+        Thread(target=watch_parent, args=(server,), daemon=True).start()
+        print(json.dumps({"port": server.server_port}), flush=True)
+        server.serve_forever()
+    return 0
+
+
+def watch_parent(server: HTTPServer) -> None:
+    """Quit when Node closes the pipe without holding Windows' stdin CRT lock."""
+    if sys.platform == "win32":
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        peek = ctypes.WinDLL("kernel32", use_last_error=True).PeekNamedPipe
+        peek.argtypes = (wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
+                         ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)
+        peek.restype = wintypes.BOOL
+        handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+        # A blocking CRT read can deadlock native extension initialization.
+        while peek(handle, None, 0, None, None, None):
+            sleep(0.25)
+    else:
+        while sys.stdin.buffer.read(1):
+            pass
+    server.shutdown()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

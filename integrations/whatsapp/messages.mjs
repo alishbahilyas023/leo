@@ -1,0 +1,106 @@
+// Admit fresh, supported messages sent by this linked account to its own chat.
+
+export const MAX_VOICE_BYTES = 2 * 1024 * 1024;
+const MAX_AGE_SECONDS = 5 * 60;
+
+export function userJid(jid) {
+    if (typeof jid !== "string") return null;
+    const match = /^(\d{1,25})(?::\d+)?@(s\.whatsapp\.net|c\.us|lid)$/.exec(jid);
+    if (!match) return null;
+    return `${match[1]}@${match[2] === "c.us" ? "s.whatsapp.net" : match[2]}`;
+}
+
+export function classify(message, ownJids, nowSeconds, notBefore = 0) {
+    const key = message.key;
+    const jid = userJid(key?.remoteJid);
+    if (key?.fromMe !== true || !jid || !ownJids.has(jid)) return null;
+    if (typeof key.id !== "string" || !/^[\w-]{1,128}$/.test(key.id)) return null;
+    const timestamp = Number(message.messageTimestamp);
+    if (!Number.isSafeInteger(timestamp) || timestamp < Math.max(notBefore, nowSeconds - MAX_AGE_SECONDS) ||
+        timestamp > nowSeconds + 60) return null;
+    const content = message.message?.ephemeralMessage?.message ?? message.message;
+    const text = content?.conversation ?? content?.extendedTextMessage?.text;
+    if (typeof text === "string" && text.trim() && text.length <= 4000) {
+        return { kind: "text", jid, id: key.id, text: text.trim() };
+    }
+    const audio = content?.audioMessage;
+    if (audio?.ptt === true) {
+        if ((audio.fileLength != null && !within(audio.fileLength, MAX_VOICE_BYTES)) ||
+            (audio.seconds != null && !within(audio.seconds, 30))) return null;
+        return { kind: "voice", jid, id: key.id };
+    }
+    return null;
+}
+
+function within(value, limit) {
+    const number = Number(value);
+    return Number.isFinite(number) && number >= 0 && number <= limit;
+}
+
+export async function collectVoice(stream) {
+    const chunks = [];
+    let bytes = 0;
+    for await (const chunk of stream) {
+        bytes += chunk.length;
+        if (bytes > MAX_VOICE_BYTES) throw new Error("Voice note exceeds the 2 MiB limit.");
+        chunks.push(Buffer.from(chunk));
+    }
+    const audio = Buffer.concat(chunks, bytes);
+    if (audio.subarray(0, 4).toString("ascii") !== "OggS") {
+        throw new Error("Voice note is not Ogg/Opus.");
+    }
+    return audio;
+}
+
+export function voiceMediaHost(message) {
+    const content = message.message?.ephemeralMessage?.message ?? message.message;
+    const { url, directPath } = content?.audioMessage ?? {};
+    if (directPath != null && (typeof directPath !== "string" ||
+        !directPath.startsWith("/") || /^[\/][\/\\]/.test(directPath) || directPath.includes("\\"))) {
+        throw new BridgeMessageError("WhatsApp returned an invalid voice-note path.");
+    }
+    if (!url && directPath) return "mmg.whatsapp.net";
+    try {
+        const parsed = new URL(url);
+        if (parsed.protocol === "https:" && parsed.hostname.endsWith(".whatsapp.net") &&
+            !parsed.username && !parsed.password && !parsed.port) return parsed.hostname;
+    } catch {
+        // Invalid or absent URLs cannot become network destinations.
+    }
+    throw new BridgeMessageError("The voice note does not point to WhatsApp media storage.");
+}
+
+export function messageHandler({ journal, ask, download, send, report, now = Date.now }) {
+    let pending = 0;
+    let tail = Promise.resolve();
+    const notBefore = Math.floor(now() / 1000);
+
+    return function onUpsert(event, ownJids) {
+        if (event.type !== "notify") return tail;
+        for (const message of event.messages) {
+            const input = classify(message, ownJids, Math.floor(now() / 1000), notBefore);
+            if (!input || journal.isReply(input.id)) continue;
+            if (pending >= 6) {
+                report("LEO is busy. Send the request again once a reply arrives.");
+                break;
+            }
+            if (!journal.claim(input.id, now())) continue;
+            pending += 1;
+            tail = tail.then(async () => {
+                try {
+                    const request = input.kind === "voice" ? await download(message) : input.text;
+                    const answer = await ask(input.kind, request);
+                    await send(input, answer, journal.replyId(input.id));
+                } catch (error) {
+                    report(error instanceof BridgeMessageError ? error.message :
+                        "Could not complete a WhatsApp request. Check the connection or try again.");
+                } finally {
+                    pending -= 1;
+                }
+            });
+        }
+        return tail;
+    };
+}
+
+export class BridgeMessageError extends Error {}

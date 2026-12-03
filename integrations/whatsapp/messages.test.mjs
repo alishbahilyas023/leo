@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { generateWAMessageFromContent } from "@whiskeysockets/baileys";
+import { openJournal } from "./journal.mjs";
+import { classify, collectVoice, MAX_VOICE_BYTES, messageHandler, userJid, voiceMediaHost } from "./messages.mjs";
+
+const now = 1_800_000_000;
+const phone = "15551234567@s.whatsapp.net";
+const lid = "321@lid";
+const self = new Set([phone, lid]);
+
+function message(id, content, key = {}, timestamp = now) {
+    return { key: { id, fromMe: true, remoteJid: phone, ...key }, messageTimestamp: timestamp, message: content };
+}
+
+test("only fresh messages sent by the owner to the exact self chat are admitted", () => {
+    assert.equal(userJid("15551234567:12@s.whatsapp.net"), phone);
+    assert.equal(classify(message("p", { conversation: "  Hi  " }), self, now).text, "Hi");
+    for (const input of [
+        message("p", { conversation: "hi" }, { fromMe: false }),
+        message("p", { conversation: "hi" }, { remoteJid: "11@g.us" }),
+        message("p", { conversation: "hi" }, { remoteJid: "15551234567@lid", remoteJidAlt: phone }),
+        message("p", { conversation: "hi" }, {}, now - 301),
+        message("p", { audioMessage: { ptt: false } }),
+        message("p", { audioMessage: { ptt: true, seconds: 31 } }),
+    ]) assert.equal(classify(input, self, now), null);
+    const voice = message("v", { ephemeralMessage: { message: { audioMessage: { ptt: true, seconds: 3 } } } },
+        { remoteJid: lid });
+    assert.equal(classify(voice, self, now).kind, "voice");
+});
+
+test("the journal survives restart, rejects duplicate ids and marks Baileys reply ids", () => {
+    const directory = mkdtempSync(join(tmpdir(), "leo-wa-test-"));
+    try {
+        const first = openJournal(directory);
+        let reply;
+        try {
+            assert.throws(() => openJournal(directory), /Another LEO/);
+            assert(first.claim("incoming", now * 1000));
+            assert(!first.claim("incoming", now * 1000 + 1));
+            reply = first.replyId("incoming");
+            assert.match(reply, /^3EB0[0-9A-F]{18}$/);
+            const generated = generateWAMessageFromContent(phone, { conversation: "OK" }, {
+                messageId: reply, userJid: phone,
+            });
+            assert.equal(generated.key.id, reply);
+        } finally {
+            first.close();
+        }
+        const reopened = openJournal(directory);
+        try {
+            assert(reopened.isReply(reply));
+            assert(!reopened.claim("incoming", now * 1000 + 2));
+        } finally {
+            reopened.close();
+        }
+    } finally {
+        rmSync(directory, { recursive: true });
+    }
+});
+
+test("the bridge serializes text and voice, ignores history and suppresses replies", async () => {
+    const seen = new Set();
+    const results = [];
+    const reports = [];
+    const onUpsert = messageHandler({
+        journal: {
+            isReply: id => id.startsWith("reply-"),
+            replyId: id => "reply-" + id,
+            claim: id => !seen.has(id) && Boolean(seen.add(id)),
+        },
+        ask: async (kind, input) => kind === "voice" ? Buffer.concat([input, Buffer.from(" output")]) : "text output",
+        download: async () => Buffer.from("audio"),
+        send: async (input, answer, id) => results.push([input.kind, String(answer), id]),
+        report: text => reports.push(text),
+        now: () => now * 1000,
+    });
+    const text = message("t", { conversation: "Text" });
+    const voice = message("v", { audioMessage: { ptt: true } }, { remoteJid: lid });
+    await onUpsert({ type: "append", messages: [message("old", { conversation: "History" })] }, self);
+    await onUpsert({ type: "notify", messages: [
+        text, text, voice, message("reply-t", { conversation: "An echo" }),
+        message("reply-v", { audioMessage: { ptt: true } }),
+        message("before-start", { conversation: "Old message" }, {}, now - 10),
+    ] }, self);
+    assert.deepEqual(results, [["text", "text output", "reply-t"], ["voice", "audio output", "reply-v"]]);
+    assert.deepEqual(reports, []);
+});
+
+test("audio input is bounded and the downloader accepts only WhatsApp media origins", async () => {
+    assert.equal(voiceMediaHost(message("v", { audioMessage: { directPath: "/v/t62/a" } })), "mmg.whatsapp.net");
+    assert.throws(() => voiceMediaHost(message("v", { audioMessage: { url: "http://127.0.0.1/audio" } })),
+        /WhatsApp media/);
+    assert.throws(() => voiceMediaHost(message("v", { audioMessage: { directPath: "//example.net/voice" } })),
+        /invalid/);
+    await assert.rejects(collectVoice([Buffer.alloc(MAX_VOICE_BYTES + 1)]), /exceeds/);
+    await assert.rejects(collectVoice([Buffer.from("invalid")]), /Ogg/);
+    assert.equal((await collectVoice([Buffer.from("OggS0")])).length, 5);
+});

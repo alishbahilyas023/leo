@@ -1,0 +1,173 @@
+// Linked-device bridge for a single account's WhatsApp "Message yourself" chat.
+
+import { mkdir, lstat } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import makeWASocket, {
+    Browsers, DisconnectReason, downloadMediaMessage, useMultiFileAuthState,
+} from "@whiskeysockets/baileys";
+import qrcode from "qrcode-terminal";
+import { openJournal } from "./journal.mjs";
+import { startWebhook } from "./local-api.mjs";
+import { collectVoice, messageHandler, userJid, voiceMediaHost } from "./messages.mjs";
+
+const project = fileURLToPath(new URL("../../", import.meta.url));
+const report = message => console.error(`LEO WhatsApp: ${message}`);
+const silent = { level: "silent", child: () => silent };
+for (const level of ["trace", "debug", "info", "warn", "error", "fatal"]) silent[level] = () => {};
+
+async function main() {
+    if (!process.env.LOCALAPPDATA) throw new Error("Windows Local AppData is required for WhatsApp credentials.");
+    const root = join(process.env.LOCALAPPDATA, "LEO", "whatsapp");
+    const auth = join(root, "auth");
+    await mkdir(auth, { recursive: true });
+    if ((await lstat(root)).isSymbolicLink() || (await lstat(auth)).isSymbolicLink()) {
+        throw new Error("Choose a regular Local AppData directory for WhatsApp credentials.");
+    }
+    const journal = openJournal(root);
+    let current;
+    let ready = false;
+    let stopped = false;
+    let restart;
+    let api;
+    let reconnectMs = 1000;
+    let saves = Promise.resolve();
+
+    function shutdown(code = 0) {
+        if (stopped) return;
+        stopped = true;
+        ready = false;
+        clearTimeout(restart);
+        current?.end(undefined);
+        api?.close();
+        void saves.finally(() => {
+            journal.close();
+            process.exitCode = code;
+        });
+    }
+
+    process.once("SIGINT", () => shutdown());
+    process.once("SIGTERM", () => shutdown());
+    try {
+        api = await startWebhook(join(project, ".venv", "Scripts", "python.exe"), project, () => {
+            report("The local webhook stopped. Restart the bridge.");
+            shutdown(1);
+        });
+        if (stopped) {
+            api.close();
+            return;
+        }
+        const { state, saveCreds } = await useMultiFileAuthState(auth);
+
+        function ownJids(socket) {
+            return new Set([socket.user?.id, socket.user?.lid, socket.user?.phoneNumber,
+                state.creds.me?.id, state.creds.me?.lid, state.creds.me?.phoneNumber]
+                .map(userJid).filter(Boolean));
+        }
+
+        const aliases = new Set();
+        const handler = messageHandler({
+            journal,
+            ask(kind, value) {
+                if (stopped) throw new Error("Bridge is shutting down.");
+                return api.ask(kind, value);
+            },
+            async download(message) {
+                const host = voiceMediaHost(message);
+                const stream = await downloadMediaMessage(message, "stream", {
+                    host, options: { signal: AbortSignal.timeout(30_000), redirect: "error" },
+                });
+                return collectVoice(stream);
+            },
+            async send(input, answer, messageId) {
+                if (!ready || stopped || !(ownJids(current).has(input.jid) || aliases.has(input.jid))) {
+                    throw new Error("The self chat is no longer connected.");
+                }
+                const content = input.kind === "voice"
+                    ? { audio: answer, mimetype: "audio/ogg; codecs=opus", ptt: true }
+                    : { text: answer, linkPreview: null };
+                await current.sendMessage(input.jid, content, { messageId });
+            },
+            report,
+        });
+
+        function connect() {
+            if (stopped) return;
+            const socket = makeWASocket({
+                auth: state, logger: silent, browser: Browsers.windows("Chrome"),
+                syncFullHistory: false, shouldSyncHistoryMessage: () => false,
+                markOnlineOnConnect: false, emitOwnEvents: false, getMessage: async () => undefined,
+            });
+            current = socket;
+            aliases.clear();
+            socket.ev.on("creds.update", () => {
+                if (stopped || current !== socket) return;
+                saves = saves.then(() => saveCreds()).catch(() => {
+                    report("Could not save linked-device credentials.");
+                    shutdown(1);
+                });
+            });
+            socket.ev.on("connection.update", ({ connection, qr, lastDisconnect }) => {
+                if (stopped || current !== socket) return;
+                if (qr) {
+                    console.log("On your phone, open WhatsApp → Linked devices → Link a device and scan this QR.");
+                    qrcode.generate(qr, { small: true });
+                }
+                if (connection === "open") {
+                    ready = true;
+                    reconnectMs = 1000;
+                    console.log("LEO WhatsApp is connected. Send a text or English voice note in Message yourself.");
+                }
+                if (connection === "close") {
+                    ready = false;
+                    current = undefined;
+                    const status = lastDisconnect?.error?.output?.statusCode;
+                    if ([DisconnectReason.loggedOut, DisconnectReason.badSession, DisconnectReason.forbidden,
+                        DisconnectReason.connectionReplaced, DisconnectReason.multideviceMismatch].includes(status)) {
+                        report("WhatsApp ended this link. Check Linked devices on your phone before reconnecting.");
+                        shutdown(1);
+                        return;
+                    }
+                    const delay = status === DisconnectReason.restartRequired ? 0 : reconnectMs;
+                    reconnectMs = Math.min(reconnectMs * 2, 30_000);
+                    restart = setTimeout(() => {
+                        void saves.then(connect).catch(() => {
+                            report("The WhatsApp reconnect failed. Restart the bridge.");
+                            shutdown(1);
+                        });
+                    }, delay);
+                }
+            });
+            socket.ev.on("messages.upsert", async event => {
+                if (stopped || current !== socket || !ready || event.type !== "notify") return;
+                try {
+                    const self = ownJids(socket);
+                    const known = [...self, ...aliases];
+                    const phone = known.find(jid => jid.endsWith("@s.whatsapp.net"));
+                    const lid = known.find(jid => jid.endsWith("@lid"));
+                    if (phone && !lid) {
+                        const mapped = userJid(await socket.signalRepository.lidMapping.getLIDForPN(phone).catch(() => null));
+                        if (mapped?.endsWith("@lid") && current === socket) aliases.add(mapped);
+                    } else if (lid && !phone) {
+                        const mapped = userJid(await socket.signalRepository.lidMapping.getPNForLID(lid).catch(() => null));
+                        if (mapped?.endsWith("@s.whatsapp.net") && current === socket) aliases.add(mapped);
+                    }
+                    if (stopped || current !== socket || !ready) return;
+                    await handler(event, new Set([...self, ...aliases]));
+                } catch {
+                    report("Could not process an incoming self-chat update.");
+                }
+            });
+        }
+
+        connect();
+    } catch (error) {
+        shutdown(1);
+        throw error;
+    }
+}
+
+main().catch(error => {
+    report(error.message);
+    process.exitCode = 1;
+});

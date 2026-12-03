@@ -1,5 +1,9 @@
 # LEO
 
+## WhatsApp
+
+The optional Baileys bridge answers text and voice notes in your **Message yourself** chat using local Qwen and Whisper. [Pairing and setup](docs/WHATSAPP.md)
+
 ## Desktop app
 
 With Ollama open, run these PowerShell commands from the project folder:
