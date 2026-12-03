@@ -97,7 +97,9 @@ def record_speech(
     """Capture immediately after wake, stopping on silence or a safety deadline."""
     import sounddevice as sd
 
-    detector = detector or SileroStream()
+    manual = release is not None
+    if not manual:
+        detector = detector or SileroStream()
     endpoint = Endpoint(silence_ms, lambda: mark("first_speech_detected"), on_frames)
     frames = Queue(maxsize=64)
     overflow = False
@@ -139,7 +141,10 @@ def record_speech(
                     frame = frames.get(timeout=0.05)
                 except Empty:
                     continue
-                if endpoint.feed(frame, detector.score(frame.pcm)) and release is None:
+                if manual:
+                    endpoint.frames.append(frame)
+                    on_frames((frame,))
+                elif endpoint.feed(frame, detector.score(frame.pcm)):
                     break
             ended = monotonic()
             if overflow and not cancel.is_set():

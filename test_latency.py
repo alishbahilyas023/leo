@@ -6,12 +6,39 @@ from unittest.mock import Mock, patch
 
 from core.assistant import Assistant
 from llm.ollama_client import OllamaClient, OllamaError
-from voice.endpoint import AudioFrame, Endpoint, Utterance
+from voice.endpoint import AudioFrame, Endpoint, Utterance, record_speech
 from voice.latency import State, VoiceTiming
 from voice.streaming import Sentences
 
 
 class LatencyTests(unittest.TestCase):
+    def test_push_to_talk_keeps_audio_without_vad_onset(self):
+        release, cancel = Event(), Event()
+        detector, on_frames = Mock(), Mock()
+        pcm = b"\x01\x00" * 512
+
+        class Stream:
+            def __init__(self, *, callback, **kwargs):
+                self.callback = callback
+
+            def __enter__(self):
+                self.callback(pcm, 512, None, None)
+                self.callback(pcm, 512, None, None)
+                release.set()
+                return self
+
+            def __exit__(self, *_):
+                pass
+
+        sounddevice = Mock(RawInputStream=Stream)
+        with patch.dict("sys.modules", {"sounddevice": sounddevice}):
+            utterance = record_speech(
+                cancel, 500, Mock(), detector=detector, on_frames=on_frames, release=release,
+            )
+        self.assertEqual(utterance.pcm, pcm * 2)
+        self.assertEqual(on_frames.call_count, 2)
+        detector.score.assert_not_called()
+
     def test_endpoint_retains_preroll_and_tolerates_short_pauses(self):
         detected = Mock()
         sent = Mock()
