@@ -17,6 +17,16 @@ The first launch shows a QR code in the terminal. On your phone, go to **WhatsAp
 
 Pairing credentials and hashed message identifiers live in `%LOCALAPPDATA%\LEO\whatsapp`. Later launches reuse the linked-device session. To disconnect, remove the linked device on your phone. If WhatsApp ends the link and the bridge keeps reporting it, stop the bridge and move the old `auth` folder out of `%LOCALAPPDATA%\LEO\whatsapp` before pairing again. Keep that folder and the pairing QR private. Baileys is a third-party WhatsApp Web client. [Baileys source and security guidance](https://github.com/WhiskeySockets/Baileys/security)
 
+## Scan a full-size QR
+
+If the terminal QR is hard to scan, keep the bridge running and open its full-size pairing image from a second PowerShell window:
+
+```powershell
+Start-Process "$env:LOCALAPPDATA\LEO\whatsapp\pairing.png"
+```
+
+Reopen the image if the QR refreshes in the terminal. LEO removes the image once the connection opens or the bridge closes.
+
 ## Where the data goes
 
 Baileys connects to WhatsApp as the linked device. It sends each accepted message to LEO over a private, authenticated HTTP webhook on `127.0.0.1` with a different token and ephemeral port on each launch. Qwen, Whisper, and Windows voice synthesis run locally. Your messages and replies travel through WhatsApp. The bridge keeps recent conversation context in memory, and audio conversion uses memory. Voice-note replies use mono Ogg Opus with WhatsApp's push-to-talk flag.

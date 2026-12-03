@@ -1,12 +1,14 @@
 // Linked-device bridge for a single account's WhatsApp "Message yourself" chat.
 
 import { mkdir, lstat } from "node:fs/promises";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import makeWASocket, {
     Browsers, DisconnectReason, downloadMediaMessage, useMultiFileAuthState,
 } from "@whiskeysockets/baileys";
 import qrcode from "qrcode-terminal";
+import imageQr from "qrcode";
 import { openJournal } from "./journal.mjs";
 import { startWebhook } from "./local-api.mjs";
 import { collectVoice, messageHandler, userJid, voiceMediaHost } from "./messages.mjs";
@@ -25,6 +27,17 @@ async function main() {
         throw new Error("Choose a regular Local AppData directory for WhatsApp credentials.");
     }
     const journal = openJournal(root);
+    const pairingImage = join(root, "pairing.png");
+    let qrGeneration = 0;
+    function clearPairingImage() {
+        qrGeneration += 1;
+        try {
+            rmSync(pairingImage, { force: true });
+        } catch {
+            report("Could not remove the expired pairing image.");
+        }
+    }
+    clearPairingImage();
     let current;
     let ready = false;
     let stopped = false;
@@ -36,6 +49,7 @@ async function main() {
     function shutdown(code = 0) {
         if (stopped) return;
         stopped = true;
+        clearPairingImage();
         ready = false;
         clearTimeout(restart);
         current?.end(undefined);
@@ -112,13 +126,22 @@ async function main() {
                 if (qr) {
                     console.log("On your phone, open WhatsApp → Linked devices → Link a device and scan this QR.");
                     qrcode.generate(qr, { small: true });
+                    const generation = ++qrGeneration;
+                    void imageQr.toBuffer(qr, { width: 640, margin: 4 }).then(image => {
+                        if (stopped || current !== socket || generation !== qrGeneration) return;
+                        writeFileSync(pairingImage, image);
+                        console.log('For a full-size QR, run this in another PowerShell window:');
+                        console.log(String.raw`Start-Process "$env:LOCALAPPDATA\LEO\whatsapp\pairing.png"`);
+                    }).catch(() => report("Could not save the pairing image. Use the terminal QR."));
                 }
                 if (connection === "open") {
+                    clearPairingImage();
                     ready = true;
                     reconnectMs = 1000;
                     console.log("LEO WhatsApp is connected. Send a text or English voice note in Message yourself.");
                 }
                 if (connection === "close") {
+                    clearPairingImage();
                     ready = false;
                     current = undefined;
                     const status = lastDisconnect?.error?.output?.statusCode;
