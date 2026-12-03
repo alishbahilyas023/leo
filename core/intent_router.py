@@ -28,13 +28,15 @@ def route(text: str) -> ToolRequest | None:
     """Return an approved request, or leave ordinary text with the chat model."""
     text = re.sub(r"^(?:hey\s+)?leo(?:\s*[,!:]\s*|\s+)", "", text.strip(), flags=re.I)
     text = text.strip().rstrip(".?!").strip()
+    text = re.sub(r"^(?:(?:can|could|would) you (?:please )?|please )", "", text, flags=re.I)
     normalized = " ".join(text.lower().split())
     if normalized == "/desktop":
         return ToolRequest("help")
     if normalized in {"screenshot", "take a screenshot", "take screenshot"}:
         return ToolRequest("screenshot")
     if normalized.startswith("open "):
-        target = normalized.removeprefix("open ")
+        target = normalized.removeprefix("open ").removeprefix("the ")
+        target = {"theyoutube": "youtube", "you tube": "youtube"}.get(target, target)
         if target in {"my project folder", "project folder", "leo folder"}:
             return ToolRequest("project_folder")
         if target in WEBSITES:

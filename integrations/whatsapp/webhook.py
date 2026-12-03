@@ -10,12 +10,22 @@ from time import sleep
 
 from config import DEFAULT_MODEL
 from core.assistant import Assistant
+from core.intent_router import route
+from core.task_executor import execute
+from core.tool_registry import build_registry
 from integrations.whatsapp.audio import MAX_VOICE_BYTES, decode_note, synthesize_note
 from llm.ollama_client import OllamaClient, OllamaError
+from security.permissions import ToolError
 from voice.microphone import VoiceError
 from voice.speech_to_text import Transcriber
 
 MAX_PROMPT_LENGTH = 4000
+DESKTOP_ACTIONS = {"application", "website", "project_folder", "system_info"}
+DESKTOP_HELP = (
+    "From WhatsApp you can open YouTube, GitHub, LinkedIn, Notepad, VS Code, "
+    "File Explorer or the LEO project folder. You can also ask for battery status, "
+    "available storage, system health or running apps."
+)
 
 
 class WhatsAppAssistant:
@@ -24,15 +34,38 @@ class WhatsAppAssistant:
     def __init__(self, client: OllamaClient):
         self.assistant = Assistant(client)
         self.transcriber = Transcriber()
+        self.desktop = build_registry(())
 
     def text(self, question: str) -> str:
-        return self.assistant.ask(question)
+        return self.reply(question)
+
+    def reply(self, question: str, *, voice: bool = False) -> str:
+        try:
+            request = route(question)
+            if request is not None:
+                if request.name == "help":
+                    return DESKTOP_HELP
+                tool = self.desktop.get(request.name)
+                if request.name not in DESKTOP_ACTIONS or tool is None or tool.confirmation:
+                    return "Use LEO on the laptop for that action. Send /desktop for WhatsApp commands."
+                return execute(request, self.desktop, lambda _: False)
+        except ToolError as exc:
+            return str(exc)
+
+        guidance = (
+            "Answer conversationally. This chat model cannot take actions on the laptop. "
+            "Never claim you performed an action. If asked to control the laptop, "
+            "tell the user to send /desktop for supported commands."
+        )
+        if voice:
+            guidance += " Reply briefly in English for a voice note."
+        return self.assistant.ask(question, instructions=guidance)
 
     def voice(self, audio: bytes) -> bytes:
         text = self.transcriber.transcribe_pcm(decode_note(audio), "en", endpointed=True)
         if not text:
             raise VoiceError("LEO could not hear an English question in that note.")
-        answer = self.assistant.ask("Reply briefly in English for a voice note. " + text)
+        answer = self.reply(text, voice=True)
         return synthesize_note(answer)
 
 

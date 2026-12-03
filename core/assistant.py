@@ -16,7 +16,8 @@ class Assistant:
         self.client = client
         self.history: deque[dict[str, str]] = deque(maxlen=2 * HISTORY_TURNS)
 
-    def ask(self, question: str, *, preferences: list[tuple[str, str]] | None = None) -> str:
+    def ask(self, question: str, *, preferences: list[tuple[str, str]] | None = None,
+            instructions: str | None = None) -> str:
         """Send a question and remember the exchange after a successful reply."""
         user_message = {"role": "user", "content": question}
         messages = [*self.history, user_message]
@@ -29,6 +30,8 @@ class Assistant:
                     f"Current question: {question}"
                 ),
             }
+        if instructions:
+            messages.insert(0, {"role": "system", "content": instructions})
         answer = self.client.chat(messages)
         self.history.extend((user_message, {"role": "assistant", "content": answer}))
         return answer

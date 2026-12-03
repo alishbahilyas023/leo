@@ -10,10 +10,44 @@ from unittest.mock import Mock, patch
 
 from integrations.whatsapp.audio import decode_note, encode_opus
 from integrations.whatsapp.webhook import WhatsAppAssistant, make_server
+from security.permissions import ToolError
 from voice.microphone import VoiceError
 
 
 class WhatsAppTests(unittest.TestCase):
+    def test_text_opens_youtube_and_returns_the_browser_result(self):
+        client = Mock()
+        service = WhatsAppAssistant(client)
+        with patch("tools.browser.webbrowser.open", return_value=True) as browser, \
+                patch("core.task_executor.audit"):
+            self.assertEqual(service.text("Open theyoutube"), "Sent youtube to the default browser.")
+        browser.assert_called_once_with("https://www.youtube.com/", new=2)
+        client.chat.assert_not_called()
+
+    def test_voice_command_routes_the_transcript_and_speaks_the_error(self):
+        client = Mock()
+        service = WhatsAppAssistant(client)
+        service.transcriber = Mock(**{"transcribe_pcm.return_value": "Can you open You Tube?"})
+        with (
+            patch("integrations.whatsapp.webhook.decode_note", return_value=b"pcm"),
+            patch("integrations.whatsapp.webhook.synthesize_note", return_value=b"OggSreply") as tts,
+            patch("integrations.whatsapp.webhook.execute", side_effect=ToolError("Browser unavailable")) as run,
+        ):
+            self.assertEqual(service.voice(b"note"), b"OggSreply")
+        self.assertEqual(run.call_args.args[0].argument, "youtube")
+        tts.assert_called_once_with("Browser unavailable")
+        client.chat.assert_not_called()
+
+    def test_sensitive_actions_stay_local_and_chat_cannot_dispatch_tools(self):
+        client = Mock(**{"chat.return_value": "Hello"})
+        service = WhatsAppAssistant(client)
+        with patch("integrations.whatsapp.webhook.execute") as run:
+            self.assertIn("Use LEO on the laptop", service.text("Take a screenshot"))
+            self.assertIn("Shell execution is unavailable", service.text("/exec example"))
+            self.assertEqual(service.text("Hello"), "Hello")
+        run.assert_not_called()
+        self.assertEqual(client.chat.call_args.args[0][0]["role"], "system")
+
     def test_real_opus_round_trip(self):
         buffer = BytesIO()
         with wave.open(buffer, "wb") as wav:

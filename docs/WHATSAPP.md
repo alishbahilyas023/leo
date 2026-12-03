@@ -9,6 +9,7 @@ Use Node.js 24 or later and the project's Python virtual environment with its vo
 ```powershell
 npm.cmd ci --prefix integrations/whatsapp
 .\.venv\Scripts\python.exe -m pip install -r requirements-voice.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements-desktop.txt
 .\.venv\Scripts\python.exe -m voice.setup_model
 npm.cmd start --prefix integrations/whatsapp
 ```
@@ -31,8 +32,12 @@ Start-Process "$env:LOCALAPPDATA\LEO\whatsapp\pairing.png"
 
 Reopen the image if the QR refreshes in the terminal. LEO removes the image once the connection opens or the bridge closes.
 
+## Control your laptop
+
+Keep the bridge running in your signed-in Windows session. Text or say “Open YouTube” in **Message yourself**. LEO sends the approved address to your laptop's default browser and replies with the result. Send `/desktop` for the supported apps, sites, project folder and system information. Screenshots and file searches require LEO's local interface. Shell commands are unavailable.
+
 ## Where the data goes
 
 Baileys connects to WhatsApp as the linked device. It sends each accepted message to LEO over a private, authenticated HTTP webhook on `127.0.0.1` with a different token and ephemeral port on each launch. Qwen, Whisper, and Windows voice synthesis run locally. Your messages and replies travel through WhatsApp. The bridge keeps recent conversation context in memory, and audio conversion uses memory. Voice-note replies use mono Ogg Opus with WhatsApp's push-to-talk flag.
 
-The bridge filters by both the linked account and the exact self-chat address. Its local replay journal and reply IDs prevent echoes and duplicate deliveries from generating new replies. Desktop, Gmail, and other executable commands stay in LEO's local interfaces. For a failed request, check the bridge terminal and resend the request after addressing the reported issue.
+The bridge filters by both the linked account and the exact self-chat address. Its local replay journal and reply IDs prevent echoes and duplicate deliveries from generating new replies. WhatsApp desktop actions use a fixed list and are routed directly from your text or transcript. Gmail and other integrations stay in LEO's local interfaces. For a failed request, check the bridge terminal and resend the request after addressing the reported issue.
