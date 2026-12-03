@@ -75,7 +75,8 @@ async function main() {
         }
         const { state, saveCreds } = await useMultiFileAuthState(auth);
         const phoneNumber = usePairingCode && !state.creds.registered ? await askPhone() : null;
-        let pairingRequested = false;
+        let pairingCodeShown = false;
+        if (phoneNumber) console.log("Phone-number pairing selected. Waiting for WhatsApp to request a code.");
 
         function ownJids(socket) {
             return new Set([socket.user?.id, socket.user?.lid, socket.user?.phoneNumber,
@@ -111,6 +112,7 @@ async function main() {
 
         function connect() {
             if (stopped) return;
+            let pairingRequested = false;
             const socket = makeWASocket({
                 auth: state, logger: silent, browser: Browsers.windows("Chrome"),
                 syncFullHistory: false, shouldSyncHistoryMessage: () => false,
@@ -127,10 +129,11 @@ async function main() {
             });
             socket.ev.on("connection.update", ({ connection, qr, lastDisconnect }) => {
                 if (stopped || current !== socket) return;
-                if (qr && phoneNumber && !pairingRequested && !state.creds.registered) {
+                if (qr && phoneNumber && !pairingRequested && !pairingCodeShown && !state.creds.registered) {
                     pairingRequested = true;
                     void socket.requestPairingCode(phoneNumber).then(code => {
                         if (stopped || current !== socket || ready) return;
+                        pairingCodeShown = true;
                         console.log(`LEO pairing code: ${code}`);
                         console.log("On your phone: Linked devices → Link a device → Link with phone number instead.");
                     }).catch(() => {
@@ -140,6 +143,7 @@ async function main() {
                     });
                 }
                 if (qr && !usePairingCode) {
+                    console.log("QR mode. To pair by phone number, stop the bridge and run npm.cmd run pair --prefix integrations/whatsapp.");
                     console.log("On your phone, open WhatsApp → Linked devices → Link a device and scan this QR.");
                     qrcode.generate(qr, { small: true });
                     const generation = ++qrGeneration;

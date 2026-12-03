@@ -19,7 +19,7 @@ Pairing credentials and hashed message identifiers live in `%LOCALAPPDATA%\LEO\w
 
 ## Pair without scanning
 
-Stop the running bridge and start it with `npm.cmd start --prefix integrations/whatsapp -- --pair-code`. Enter your own WhatsApp number with its country code in the terminal. On your phone, choose **Linked devices → Link a device → Link with phone number instead** and enter the eight-character code shown by LEO. Keep the phone number and code out of chat.
+Stop the running bridge and start it with `npm.cmd run pair --prefix integrations/whatsapp`. Enter your own WhatsApp number with its country code in the terminal. On your phone, choose **Linked devices → Link a device → Link with phone number instead** and enter the eight-character code shown by LEO. Keep the phone number and code out of chat.
 
 ## Scan a full-size QR
 

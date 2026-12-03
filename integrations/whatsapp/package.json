@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "node --use-system-ca bridge.mjs",
+    "pair": "node --use-system-ca bridge.mjs --pair-code",
     "test": "node --test"
   },
   "dependencies": {
