@@ -10,7 +10,7 @@ from voice.wake_word import listen_for_wake_word
 class VoiceSettings:
     """Settings retained for the current terminal session."""
 
-    language: str = "Auto"
+    language: str = "English"
     speak_replies: bool = True
 
     @property

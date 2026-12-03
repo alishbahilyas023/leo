@@ -8,12 +8,20 @@ from PySide6.QtNetwork import QNetworkInformation
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFrame,
     QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPlainTextEdit, QPushButton,
-    QScrollArea, QStackedWidget, QTextEdit, QVBoxLayout, QWidget,
+    QScrollArea, QSpinBox, QStackedWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from desktop.session import DesktopSession
 from desktop.worker import Decision, Worker
+from threading import Event
+
+from core.intent_router import route
+from llm.ollama_client import OllamaError
+from voice.endpoint import SileroStream, record_speech
+from voice.latency import State, VoiceTiming
 from voice.microphone import Microphone, VoiceError
+from voice.playback import Playback
+from voice.streaming import Sentences
 from voice.text_to_speech import speak
 from voice.wake_word import listen_for_wake_word
 
@@ -46,6 +54,7 @@ class LeoWindow(QMainWindow):
     def __init__(self, session: DesktopSession) -> None:
         super().__init__()
         self.session = session
+        self.playback = Playback()
         self.worker: Worker | None = None
         self.kind = ""
         self.destination = "chat"
@@ -227,12 +236,22 @@ class LeoWindow(QMainWindow):
         row = QHBoxLayout()
         self.language = QComboBox()
         self.language.setAccessibleName("Transcription language")
-        self.language.addItems(("Auto", "English", "Urdu"))
+        self.language.addItems(("English", "Auto", "Urdu"))
         row.addWidget(_label("Transcription language"))
         row.addWidget(self.language)
         self.speech = QCheckBox("Speak voice replies")
         self.speech.setChecked(True)
         row.addWidget(self.speech)
+        row.addStretch()
+        layout.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(_label("Silence after speech"))
+        self.silence = QSpinBox()
+        self.silence.setRange(200, 2000)
+        self.silence.setSingleStep(50)
+        self.silence.setValue(500)
+        self.silence.setSuffix(" ms")
+        row.addWidget(self.silence)
         row.addStretch()
         layout.addLayout(row)
         row = QHBoxLayout()
@@ -333,6 +352,8 @@ class LeoWindow(QMainWindow):
         if self.worker is not None:
             return
         language, spoken = self.language.currentText(), self.speech.isChecked()
+        if spoken and language == "English":
+            self.playback.warm()
         self._start(
             lambda worker: self._voice_turn(worker, worker.release, language, spoken),
             "Listening · release to send", "chat", "record",
@@ -342,28 +363,104 @@ class LeoWindow(QMainWindow):
         if self.worker is not None and self.kind == "record":
             self.worker.release.set()
 
-    def _voice_turn(self, worker, release, language, spoken, timeout=15) -> None:
-        pcm = Microphone().record_until(release, timeout=timeout)
+    def _voice_turn(self, worker, release, language, spoken, *, timing=None, pcm=None) -> None:
+        measured = timing or VoiceTiming()
+        outcome = "failed"
+        try:
+            outcome = self._process_voice(worker, release, language, spoken, measured, pcm)
+        finally:
+            measured.advance(State.IDLE)
+            measured.log("canceled" if worker.stop.is_set() else outcome)
+
+    def _process_voice(self, worker, release, language, spoken, timing, pcm):
+        endpointed = pcm is not None
+        if pcm is None:
+            timing.advance(State.LISTENING)
+            timing.mark("listening_started")
+            pcm = Microphone().record_until(release, timeout=15)
+            timing.mark("recording_stopped")
         if worker.stop.is_set():
-            return
+            return "canceled"
+        if not pcm:
+            worker.update.emit("chat", "No speech detected. Try speaking closer to the microphone.")
+            return "empty"
+        timing.advance(State.TRANSCRIBING)
         worker.update.emit("status", "Transcribing")
-        text = self.session.transcribe(pcm, language)
+        text = (self.session.transcribe(pcm, language, endpointed=True) if endpointed
+                else self.session.transcribe(pcm, language))
+        timing.mark("transcription_completed")
         if worker.stop.is_set():
-            return
+            return "canceled"
         if not text:
             worker.update.emit("chat", "No speech detected. Try speaking closer to the microphone.")
-            return
+            return "empty"
         worker.update.emit("transcript", text)
-        worker.update.emit("status", "Working")
-        result = self.session.respond(text, worker.confirm, voice=True)
+        worker.update.emit("status", "Thinking")
+        timing.advance(State.THINKING)
+        timing.mark("thinking_started")
+        request = route(text)
+        if request is None and language == "English":
+            return self._stream_voice(worker, text, spoken, timing)
+        result = self.session.respond(text, worker.confirm, voice=True, request=request)
         if not worker.stop.is_set():
             worker.update.emit("chat", result)
             if spoken:
+                timing.advance(State.SPEAKING)
                 worker.update.emit("status", "Speaking")
                 try:
                     speak(result, cancel=worker.stop)
                 except VoiceError as exc:
                     worker.update.emit("chat", str(exc))
+            timing.mark("response_completed")
+        return "completed"
+
+    def _stream_voice(self, worker, text, spoken, timing):
+        sentences = Sentences()
+        parts, jobs = [], []
+        playback_cancel = Event()
+
+        def started():
+            if not worker.stop.is_set():
+                timing.advance(State.SPEAKING)
+                timing.mark("tts_started")
+                worker.update.emit("status", "Speaking")
+
+        def submit(sentence):
+            timing.mark("first_complete_sentence_received")
+            if spoken and not worker.stop.is_set():
+                jobs.append(self.playback.submit(sentence, playback_cancel, worker.stop, started))
+
+        try:
+            for token in self.session.assistant.stream_reply(text, worker.stop):
+                timing.mark("first_llm_token_received")
+                parts.append(token)
+                for sentence in sentences.add(token):
+                    submit(sentence)
+            if worker.stop.is_set():
+                return "canceled"
+            answer = "".join(parts).strip()
+            if not answer:
+                raise OllamaError("Ollama returned an empty answer.")
+            tail = sentences.finish()
+            if tail:
+                if sentences.complete(tail):
+                    submit(tail)
+                elif spoken:
+                    jobs.append(self.playback.submit(tail, playback_cancel, worker.stop, started))
+            worker.update.emit("chat", answer)
+            for job in jobs:
+                while not job.done.wait(0.05):
+                    if worker.stop.is_set():
+                        return "canceled"
+                if job.error:
+                    worker.update.emit("chat", job.error)
+                    return "playback_failed"
+            timing.mark("response_completed")
+            return "completed"
+        finally:
+            playback_cancel.set()
+            for job in jobs:
+                job.done.wait()
 
     def _toggle_wake(self, enabled: bool) -> None:
         if enabled:
@@ -375,11 +472,35 @@ class LeoWindow(QMainWindow):
         if self.worker is not None or self.closing or not self.wake.isChecked():
             return
         language, spoken = self.language.currentText(), self.speech.isChecked()
+        if spoken and language == "English":
+            self.playback.warm()
+        silence_ms = self.silence.value()
 
         def wake(worker):
+            detector = SileroStream()
+            if not worker.stop.is_set():
+                Microphone().status()
+            if worker.stop.is_set():
+                return
             if listen_for_wake_word(cancel=worker.stop) and not worker.stop.is_set():
-                worker.update.emit("status", "Listening · say your request now")
-                self._voice_turn(worker, worker.stop, language, spoken, timeout=6)
+                timing = VoiceTiming()
+                timing.advance(State.WAKE_DETECTED)
+                timing.mark("wake_word_detected")
+
+                def listening():
+                    timing.advance(State.LISTENING)
+                    worker.update.emit("status", "Listening · say your request now")
+
+                try:
+                    pcm = record_speech(
+                        worker.stop, silence_ms, timing.mark, detector=detector,
+                        on_listening=listening,
+                    )
+                except Exception:
+                    timing.advance(State.IDLE)
+                    timing.log("failed")
+                    raise
+                self._voice_turn(worker, worker.stop, language, spoken, timing=timing, pcm=pcm)
 
         self._start(wake, "Listening for “Hey LEO”", "chat", "wake")
 
@@ -512,6 +633,7 @@ class LeoWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         if self.worker is None:
+            self.playback.close()
             event.accept()
             return
         self.closing = True

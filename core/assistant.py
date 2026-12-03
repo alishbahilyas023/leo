@@ -2,6 +2,8 @@
 
 import json
 from collections import deque
+from collections.abc import Iterator
+from threading import Event
 
 from config import HISTORY_TURNS
 from llm.ollama_client import OllamaClient
@@ -34,3 +36,15 @@ class Assistant:
     def reset(self) -> None:
         """Clear the current session's conversation history."""
         self.history.clear()
+
+    def stream_reply(self, question: str, cancel: Event) -> Iterator[str]:
+        """Stream a concise English reply and save only a completed exchange."""
+        user = {"role": "user", "content": question}
+        style = {"role": "system", "content": "Reply in concise English suitable for reading aloud."}
+        chunks = []
+        for chunk in self.client.stream_chat([style, *self.history, user], cancel):
+            chunks.append(chunk)
+            yield chunk
+        answer = "".join(chunks).strip()
+        if answer and not cancel.is_set():
+            self.history.extend((user, {"role": "assistant", "content": answer}))

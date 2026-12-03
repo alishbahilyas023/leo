@@ -4,9 +4,9 @@
 
 Run `.\.venv\Scripts\python.exe -m desktop.app` and enter a message in **Chat**. **Hold to talk** records until you release the button, up to 15 seconds. The transcript appears in chat, then the answer is spoken if voice replies are enabled.
 
-Click **Hey LEO** to arm continuous listening. Wait for “Listening for Hey LEO,” say the phrase, then wait for “say your request now.” There is a six-second request window. Listening rearms after the reply and pauses during playback. Click **Hey LEO** again or **Stop voice** to release the microphone. Typed chat can temporarily pause an armed listener. Voice capture is off at startup.
+Click **Hey LEO** to arm continuous listening. Say the phrase, then wait for “say your request now.” Recording stops after roughly half a second of silence once speech has started. It retains 320 ms of audio before the detected speech onset. The app waits up to five seconds for speech and caps recording at 15 seconds. Listening rearms after the reply and pauses during processing and playback. Click **Hey LEO** again or **Stop voice** to release the microphone or interrupt the reply. Typed chat can temporarily pause an armed listener. Voice capture is off at startup.
 
-In **Settings**, choose Auto, English, or Urdu transcription, check the microphone, run a speaker test, or approve a folder for filename search. Spoken Urdu requires a Windows Urdu desktop voice. The reply stays visible when speech output is unavailable. The Internet badge reflects Windows network reachability.
+In **Settings**, English is the default. Adjust **Silence after speech** if it cuts your pauses short. Choose Auto or Urdu after installing the optional multilingual model. Check the microphone, run a speaker test, or approve a folder for filename search. Spoken Urdu requires a Windows Urdu desktop voice. The reply stays visible when speech output is unavailable. The Internet badge reflects Windows network reachability.
 
 Use **Memory** to view or manage saved information and **Integrations** for GitHub and Gmail. The chat input also accepts the terminal's `/desktop`, `/memory`, `/github`, and `/gmail` commands. Sensitive actions open a review dialog that requires typing `yes`. Account setup remains in PowerShell. [Account setup](INSTALLATION.md#integration-setup)
 

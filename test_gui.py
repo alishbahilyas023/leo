@@ -24,10 +24,14 @@ class GuiTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication(["LEO test"])
 
     def setUp(self):
+        self.enterContext(patch("desktop.window.SileroStream"))
+        self.enterContext(patch("desktop.window.Microphone.status"))
+        self.enterContext(patch("desktop.window.VoiceTiming.log"))
         self.client = Mock(model="qwen2.5:1.5b")
         self.client.chat.return_value = "Hello from Qwen."
         self.session = DesktopSession(self.client)
         self.window = LeoWindow(self.session)
+        self.enterContext(patch.object(self.window.playback, "warm"))
         self.window.show()
         self.addCleanup(self.close_window)
         self.wait_until(

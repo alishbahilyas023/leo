@@ -3,6 +3,10 @@
 import http.client
 import json
 import re
+import socket
+from collections.abc import Iterator
+from contextlib import suppress
+from threading import Event, Thread
 
 from config import (
     CHAT_TIMEOUT,
@@ -108,3 +112,54 @@ class OllamaClient:
         if data.get("done") is not True or not isinstance(answer, str) or not answer.strip():
             raise OllamaError("Ollama returned an empty or invalid answer. Try asking again.")
         return answer.strip()
+
+    def stream_chat(self, messages: list[dict[str, str]], cancel: Event) -> Iterator[str]:
+        """Yield local Ollama NDJSON content until done or canceled."""
+        connection = http.client.HTTPConnection(OLLAMA_HOST, OLLAMA_PORT, timeout=30)
+        finished = Event()
+        payload = {
+            "model": self.model, "messages": messages, "stream": True, "keep_alive": "5m",
+            "options": {"num_ctx": CONTEXT_TOKENS, "num_predict": min(OUTPUT_TOKENS, 128)},
+        }
+        try:
+            if cancel.is_set():
+                return
+            connection.request("POST", "/api/chat", json.dumps(payload), {"Content-Type": "application/json"})
+            stream_socket = connection.sock
+
+            def interrupt_read():
+                while not finished.wait(0.05):
+                    if cancel.is_set():
+                        with suppress(OSError):
+                            stream_socket.shutdown(socket.SHUT_RDWR)
+                        return
+
+            if stream_socket is not None:
+                Thread(target=interrupt_read, daemon=True, name="LEO stream cancellation").start()
+            with connection.getresponse() as response:
+                if response.status != 200:
+                    raise OllamaError(f"Ollama returned HTTP {response.status}. Check the local model.")
+                while not cancel.is_set():
+                    line = response.readline(1024 * 1024)
+                    if cancel.is_set():
+                        return
+                    if not line:
+                        raise OllamaError("Ollama ended its response early.")
+                    if not line.strip():
+                        continue
+                    chunk = json.loads(line)
+                    if chunk.get("error"):
+                        raise OllamaError("Ollama could not finish the streamed reply.")
+                    message = chunk.get("message", {}).get("content", "")
+                    if message and not cancel.is_set():
+                        if not isinstance(message, str):
+                            raise ValueError("Invalid message")
+                        yield message
+                    if chunk.get("done") is True:
+                        return
+        except (OSError, http.client.HTTPException, ValueError, AttributeError) as exc:
+            if not cancel.is_set():
+                raise OllamaError("The Ollama stream failed. Check the local service and retry.") from exc
+        finally:
+            finished.set()
+            connection.close()

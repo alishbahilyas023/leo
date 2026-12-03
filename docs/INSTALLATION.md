@@ -28,7 +28,7 @@ Text chat and unit tests use the standard library. The explicit virtual-environm
 
 ## Voice setup
 
-Use the same virtual environment to install the optional microphone and transcription packages. Download the multilingual base model once while online.
+Use the same virtual environment to install the microphone, transcription, and speech packages. Download the English-only model once while online.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-voice.txt
@@ -36,7 +36,7 @@ Use the same virtual environment to install the optional microphone and transcri
 .\.venv\Scripts\python.exe main.py --check-mic
 ```
 
-The model stays in `.voice-models` in this project. Recognition uses CPU INT8. The voice window uses Python's Tk installation. Spoken replies and wake recognition use installed offline Windows desktop speech components.
+The model stays in `.voice-models` in this project. English uses Faster-Whisper `tiny.en` on CPU INT8. For Auto or Urdu, install the optional multilingual model with `.\.venv\Scripts\python.exe -m voice.setup_model --multilingual`. The terminal voice window uses Python's Tk installation. The optimized desktop reply uses pyttsx3 with the default Windows SAPI voice and a dedicated COM thread. Its Windows dependencies are installed by pip. Silero comes with the existing Faster-Whisper dependency.
 
 - If the microphone check fails, select a default recording device and allow desktop apps to use the microphone in Windows privacy settings.
 - If `/wake` reports a missing recognizer, check that Windows has an English (United States) desktop speech recognition engine. Push-to-talk transcription uses Whisper independently.

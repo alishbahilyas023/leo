@@ -12,6 +12,6 @@ Phase 4 adds typed memory commands backed by local SQLite. Preferences and saved
 
 Phase 5 adds explicit terminal commands for GitHub REST activity and Gmail OAuth access. Provider data is handled outside general chat and saved memory. Gmail summaries and drafts use a dedicated local inference call. The Gmail command handler owns the in-session draft and sends only after user confirmation.
 
-The PySide6 desktop app uses the same Qwen client, assistant, router, memory database, and integration handlers. A serial worker processes model calls, microphone capture, speech recognition, playback, and network calls. Qt signals carry plain-text results to the GUI and pass sensitive actions to a typed confirmation dialog. Windows supplies connection status and wake-phrase detection. Continuous listening is opt-in and pauses while the assistant records, processes, or speaks.
+The PySide6 desktop app uses the same Qwen client, assistant, router, memory database, and integration handlers. A serial worker owns each voice turn. After Windows wake detection, live Silero endpointing passes one bounded utterance to Faster-Whisper. The English chat path streams tokens from Ollama and hands completed sentences to a persistent pyttsx3 worker. Qt signals carry status, plain-text results, and confirmations. Continuous listening is opt-in and pauses while the assistant records, processes, or speaks. The terminal and optional multilingual playback retain their existing interaction paths.
 
 Only directories with working code or documentation are created as their phases begin.

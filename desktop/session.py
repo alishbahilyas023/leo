@@ -41,12 +41,14 @@ class DesktopSession:
         self.roots = tuple(dict.fromkeys((*self.roots, path)))
         return "\n".join(str(root) for root in self.roots)
 
-    def transcribe(self, pcm: bytes, language: str) -> str:
+    def transcribe(self, pcm: bytes, language: str, *, endpointed=False) -> str:
         """Transcribe using the same language mapping as the terminal."""
-        return self.transcriber.transcribe_pcm(pcm, VoiceSettings(language=language).language_code)
+        return self.transcriber.transcribe_pcm(
+            pcm, VoiceSettings(language=language).language_code, endpointed=endpointed
+        )
 
     def respond(
-        self, text: str, confirm: Callable[[str], bool], *, voice: bool = False
+        self, text: str, confirm: Callable[[str], bool], *, voice: bool = False, request=None,
     ) -> str:
         """Route only user input, keeping model results out of the tool path."""
         prefix, *arguments = text.split(maxsplit=1)
@@ -65,7 +67,7 @@ class DesktopSession:
             if command == "/reset" and not arguments:
                 self.assistant.reset()
                 return "Conversation context cleared."
-        request = route(text)
+        request = request or route(text)
         if request is None:
             return self.assistant.ask(text)
         warnings = []
