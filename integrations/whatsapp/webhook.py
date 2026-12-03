@@ -3,16 +3,20 @@
 import hmac
 import json
 import os
+import secrets
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
-from time import sleep
+from time import monotonic, sleep
 
 from config import DEFAULT_MODEL
 from core.assistant import Assistant
 from core.intent_router import route
 from core.task_executor import execute
 from core.tool_registry import build_registry
+from integrations.github.client import handle_github
+from integrations.gmail.commands import GmailCommands
+from integrations.http import IntegrationError
 from integrations.whatsapp.audio import MAX_VOICE_BYTES, decode_note, synthesize_note
 from llm.ollama_client import OllamaClient, OllamaError
 from security.permissions import ToolError
@@ -20,11 +24,16 @@ from voice.microphone import VoiceError
 from voice.speech_to_text import Transcriber
 
 MAX_PROMPT_LENGTH = 4000
-DESKTOP_ACTIONS = {"application", "website", "project_folder", "system_info"}
+DESKTOP_ACTIONS = {
+    "application", "website", "project_folder", "system_info",
+    "youtube_video", "linkedin_jobs", "linkedin_job",
+}
 DESKTOP_HELP = (
     "From WhatsApp you can open YouTube, GitHub, LinkedIn, Notepad, VS Code, "
     "File Explorer or the LEO project folder. You can also ask for battery status, "
-    "available storage, system health or running apps."
+    "available storage, system health or running apps. Try Play TITLE on YouTube, "
+    "Search LinkedIn jobs for ROLE, or Open LinkedIn job ID. "
+    "Type /github or /gmail for account commands."
 )
 
 
@@ -35,12 +44,21 @@ class WhatsAppAssistant:
         self.assistant = Assistant(client)
         self.transcriber = Transcriber()
         self.desktop = build_registry(())
+        self.gmail = GmailCommands(client)
+        self.mail_confirmation: tuple[str, str, float] | None = None
 
     def text(self, question: str) -> str:
         return self.reply(question)
 
     def reply(self, question: str, *, voice: bool = False) -> str:
         try:
+            prefix, _, command = question.strip().partition(" ")
+            if prefix.lower() in {"/gmail", "/github"}:
+                if voice:
+                    return f"Type {prefix.lower()} in WhatsApp to review account details in text."
+                if prefix.lower() == "/github":
+                    return handle_github(command)
+                return self.mail_command(command)
             request = route(question)
             if request is not None:
                 if request.name == "help":
@@ -49,7 +67,7 @@ class WhatsAppAssistant:
                 if request.name not in DESKTOP_ACTIONS or tool is None or tool.confirmation:
                     return "Use LEO on the laptop for that action. Send /desktop for WhatsApp commands."
                 return execute(request, self.desktop, lambda _: False)
-        except ToolError as exc:
+        except (ToolError, IntegrationError) as exc:
             return str(exc)
 
         guidance = (
@@ -60,6 +78,35 @@ class WhatsAppAssistant:
         if voice:
             guidance += " Reply briefly in English for a voice note."
         return self.assistant.ask(question, instructions=guidance)
+
+    def mail_command(self, command: str) -> str:
+        """Require a fresh, single-use code for the exact email preview."""
+        action, _, argument = command.strip().partition(" ")
+        action = action.lower()
+        if action == "send":
+            if argument:
+                pending, self.mail_confirmation = self.mail_confirmation, None
+                if pending is None or not hmac.compare_digest(
+                    argument.strip().encode("utf-8"), pending[0].encode("ascii")
+                ) or monotonic() >= pending[2]:
+                    return "The send code is invalid or expired. Type /gmail send for a fresh preview."
+                return self.gmail.run("send", lambda preview: preview == pending[1])
+
+            preview_text = ""
+
+            def capture_preview(preview: str) -> bool:
+                nonlocal preview_text
+                preview_text = preview
+                return False
+
+            self.gmail.run("send", capture_preview)
+            code = secrets.token_hex(4)
+            self.mail_confirmation = (code, preview_text, monotonic() + 300)
+            return f"{preview_text}\n\nTo approve, type /gmail send {code} within five minutes."
+
+        if action in {"draft", "edit", "discard"}:
+            self.mail_confirmation = None
+        return self.gmail.run(command, lambda _: False)
 
     def voice(self, audio: bytes) -> bytes:
         text = self.transcriber.transcribe_pcm(decode_note(audio), "en", endpointed=True)

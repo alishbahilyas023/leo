@@ -16,6 +16,40 @@ from voice.microphone import VoiceError
 
 
 class WhatsAppTests(unittest.TestCase):
+    def test_account_commands_require_text_and_explicit_email_confirmation(self):
+        service = WhatsAppAssistant(Mock())
+        preview = "To: example@example.com\n\nThank you.\n\nSend this exact reply through Gmail?"
+        approvals = []
+
+        def gmail(command, confirm):
+            self.assertEqual(command, "send")
+            approvals.append(confirm(preview))
+            return "Gmail accepted the reply." if approvals[-1] else "Send canceled."
+
+        with patch.object(service.gmail, "run", side_effect=gmail):
+            self.assertIn("Type /gmail", service.reply("/gmail send", voice=True))
+            result = service.text("/gmail send")
+            self.assertIn(preview, result)
+            self.assertEqual(approvals, [False])
+            command = result.split("type ", 1)[1].split(" within", 1)[0]
+            self.assertEqual(service.text(command), "Gmail accepted the reply.")
+            self.assertIn("invalid or expired", service.text(command))
+            self.assertEqual(approvals, [False, True])
+
+    def test_browser_searches_use_fixed_origins_and_encoded_parameters(self):
+        service = WhatsAppAssistant(Mock())
+        with patch("tools.browser._open_browser", return_value="Window requested") as browser, \
+                patch("core.task_executor.audit"):
+            service.text("Play Tom & Jerry on YouTube")
+            self.assertEqual(browser.call_args.args[1],
+                             "https://www.youtube.com/results?search_query=Tom+%26+Jerry")
+            service.text("Play https://youtu.be/dQw4w9WgXcQ?si=test")
+            self.assertEqual(browser.call_args.args[1],
+                             "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+            service.text("Search LinkedIn jobs for Python developer")
+            self.assertEqual(browser.call_args.args[1],
+                             "https://www.linkedin.com/jobs/search/?keywords=Python+developer")
+
     def test_text_opens_youtube_and_returns_the_browser_result(self):
         client = Mock()
         service = WhatsAppAssistant(client)

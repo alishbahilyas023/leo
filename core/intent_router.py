@@ -34,6 +34,23 @@ def route(text: str) -> ToolRequest | None:
         return ToolRequest("help")
     if normalized in {"screenshot", "take a screenshot", "take screenshot"}:
         return ToolRequest("screenshot")
+    match = re.fullmatch(r"(?:play|search for|find)\s+(.+?)\s+on\s+you\s*tube", text, re.I)
+    if match:
+        return ToolRequest("youtube_video", match[1])
+    match = re.fullmatch(
+        r"(?:play|open)\s+(https?://(?:www\.|m\.)?(?:youtube\.com|youtu\.be)/\S+)", text, re.I,
+    )
+    if match:
+        return ToolRequest("youtube_video", match[1])
+    match = re.fullmatch(
+        r"(?:search linkedin jobs for\s+(.+)|(?:find|search for)\s+(.+?)\s+jobs? on linkedin)",
+        text, re.I,
+    )
+    if match:
+        return ToolRequest("linkedin_jobs", match[1] or match[2])
+    match = re.fullmatch(r"open linkedin job\s+([0-9]+)", text, re.I)
+    if match:
+        return ToolRequest("linkedin_job", match[1])
     if normalized.startswith("open "):
         target = normalized.removeprefix("open ").removeprefix("the ")
         target = {"theyoutube": "youtube", "you tube": "youtube"}.get(target, target)

@@ -36,8 +36,17 @@ Reopen the image if the QR refreshes in the terminal. LEO removes the image once
 
 Keep the bridge running in your signed-in Windows session. Text or say “Open YouTube” in **Message yourself**. LEO requests a new Chrome window if Chrome is installed, then uses Edge or the default browser if needed. Send `/desktop` for the supported apps, sites, project folder and system information. Screenshots and file searches require LEO's local interface. Shell commands are unavailable.
 
+## YouTube, LinkedIn, GitHub and Gmail
+
+- Say or type “Play TITLE on YouTube” to open search results. Paste a specific video link after `Play` to open that video directly.
+- Say or type “Search LinkedIn jobs for Python developer” or “Open LinkedIn job ID” with the numeric ID. The listing opens for you to review and apply in the browser.
+- Type `/github` for repository activity commands, such as `/github commits OWNER/REPO`. These commands read activity or open a repository.
+- Type `/gmail unread` to list up to five unread inbox messages. Use `/gmail read ID` or `/gmail summary ID`, then `/gmail draft ID INSTRUCTIONS` to prepare a threaded reply. Type `/gmail send` to preview the exact recipient and message. Use the single-use code in the preview within five minutes to approve it. This workflow sends email details in your WhatsApp self-chat when requested.
+
+Account commands require the existing GitHub and Gmail setup in [Installation](INSTALLATION.md). Gmail reading and sending require their separate OAuth permissions.
+
 ## Where the data goes
 
 Baileys connects to WhatsApp as the linked device. It sends each accepted message to LEO over a private, authenticated HTTP webhook on `127.0.0.1` with a different token and ephemeral port on each launch. Qwen, Whisper, and Windows voice synthesis run locally. Your messages and replies travel through WhatsApp. The bridge keeps recent conversation context in memory, and audio conversion uses memory. Voice-note replies use mono Ogg Opus with WhatsApp's push-to-talk flag.
 
-The bridge filters by both the linked account and the exact self-chat address. Its local replay journal and reply IDs prevent echoes and duplicate deliveries from generating new replies. WhatsApp desktop actions use a fixed list and are routed directly from your text or transcript. Gmail and other integrations stay in LEO's local interfaces. For a failed request, check the bridge terminal and resend the request after addressing the reported issue.
+The bridge filters by both the linked account and the exact self-chat address. Its local replay journal and reply IDs prevent echoes and duplicate deliveries from generating new replies. WhatsApp desktop actions use a fixed list and are routed directly from your text or transcript. For a failed request, check the bridge terminal and resend the request after addressing the reported issue.

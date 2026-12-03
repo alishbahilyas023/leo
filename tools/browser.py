@@ -1,10 +1,12 @@
 """Open fixed websites in the system browser."""
 
 import os
+import re
 import subprocess
 import sys
 import webbrowser
 from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from security.permissions import ToolError
 
@@ -36,6 +38,50 @@ def open_website(name: str) -> str:
     url = WEBSITES.get(name)
     if url is None:
         raise ToolError(f"Website is outside the approved list: {name}.")
+    return _open_browser(name, url)
+
+
+def open_youtube_video(value: str) -> str:
+    """Open an exact video when given its ID or link, or search by title."""
+    value = value.strip()
+    if re.fullmatch(r"[A-Za-z0-9_-]{11}", value):
+        identifier = value
+    elif value.startswith(("https://", "http://")):
+        try:
+            link = urlsplit(value)
+        except ValueError as exc:
+            raise ToolError("Enter a valid YouTube video link.") from exc
+        identifier = ""
+        if link.netloc.lower() == "youtu.be":
+            identifier = link.path.removeprefix("/")
+        elif link.netloc.lower() in {"youtube.com", "www.youtube.com", "m.youtube.com"}:
+            if link.path == "/watch":
+                identifier = parse_qs(link.query).get("v", [""])[0]
+            elif link.path.startswith(("/shorts/", "/live/")):
+                identifier = link.path.split("/")[-1]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{11}", identifier):
+            raise ToolError("Enter a YouTube video link or search by title.")
+    else:
+        return _open_browser("YouTube search results", WEBSITES["youtube"] + "results?" +
+                             urlencode({"search_query": value}))
+    return _open_browser("the YouTube video", WEBSITES["youtube"] + "watch?" +
+                         urlencode({"v": identifier}))
+
+
+def open_linkedin_jobs(query: str) -> str:
+    """Open the LinkedIn Jobs search results for the requested keywords."""
+    return _open_browser("LinkedIn job results", WEBSITES["linkedin"] + "jobs/search/?" +
+                         urlencode({"keywords": query}))
+
+
+def open_linkedin_job(identifier: str) -> str:
+    """Open an exact listing for review in the user's LinkedIn session."""
+    if not re.fullmatch(r"[0-9]{1,20}", identifier):
+        raise ToolError("Enter the numeric LinkedIn job ID.")
+    return _open_browser("the LinkedIn job listing", WEBSITES["linkedin"] + f"jobs/view/{identifier}/")
+
+
+def _open_browser(name: str, url: str) -> str:
     browser = installed_windows_browser() if sys.platform == "win32" else None
     if browser:
         browser_name, executable = browser
