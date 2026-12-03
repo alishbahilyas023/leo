@@ -70,22 +70,32 @@ export function voiceMediaHost(message) {
     throw new BridgeMessageError("The voice note does not point to WhatsApp media storage.");
 }
 
-export function messageHandler({ journal, ask, download, send, report, now = Date.now }) {
+export function messageHandler({ journal, ask, download, send, report, progress = () => {},
+    trace = () => {}, now = Date.now }) {
     let pending = 0;
     let tail = Promise.resolve();
     const notBefore = Math.floor(now() / 1000);
 
     return function onUpsert(event, ownJids) {
-        if (event.type !== "notify") return tail;
+        // Baileys can deliver phone messages as append after a brief reconnect.
+        // The timestamp and exact self-chat checks still reject old history.
+        if (event.type !== "notify" && event.type !== "append") return tail;
         for (const message of event.messages) {
             const input = classify(message, ownJids, Math.floor(now() / 1000), notBefore);
-            if (!input || journal.isReply(input.id)) continue;
+            if (!input) {
+                if (ownJids.has(userJid(message.key?.remoteJid))) {
+                    trace(`Self-chat update ignored (${event.type}; fromMe=${message.key?.fromMe === true}).`);
+                }
+                continue;
+            }
+            if (journal.isReply(input.id)) continue;
             if (pending >= 6) {
                 report("LEO is busy. Send the request again once a reply arrives.");
                 break;
             }
             if (!journal.claim(input.id, now())) continue;
             pending += 1;
+            progress(input.kind);
             tail = tail.then(async () => {
                 try {
                     const request = input.kind === "voice" ? await download(message) : input.text;

@@ -87,13 +87,18 @@ test("the bridge serializes text and voice, ignores history and suppresses repli
     });
     const text = message("t", { conversation: "Text" });
     const voice = message("v", { audioMessage: { ptt: true } }, { remoteJid: lid });
-    await onUpsert({ type: "append", messages: [message("old", { conversation: "History" })] }, self);
+    await onUpsert({ type: "append", messages: [message("old", { conversation: "History" }, {}, now - 90)] }, self);
     await onUpsert({ type: "notify", messages: [
         text, text, voice, message("reply-t", { conversation: "An echo" }),
         message("reply-v", { audioMessage: { ptt: true } }),
         message("before-start", { conversation: "Old message" }, {}, now - 10),
     ] }, self);
-    assert.deepEqual(results, [["text", "text output", "reply-t"], ["voice", "audio output", "reply-v"]]);
+    await onUpsert({ type: "append", messages: [
+        text, message("fresh-append", { conversation: "New after reconnect" }),
+        message("other-append", { conversation: "Other chat" }, { remoteJid: "42@lid" }),
+    ] }, self);
+    assert.deepEqual(results, [["text", "text output", "reply-t"], ["voice", "audio output", "reply-v"],
+        ["text", "text output", "reply-fresh-append"]]);
     assert.deepEqual(reports, []);
 });
 

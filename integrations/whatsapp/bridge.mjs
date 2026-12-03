@@ -108,6 +108,10 @@ async function main() {
                 await current.sendMessage(input.jid, content, { messageId });
             },
             report,
+            progress: kind => console.log(`LEO accepted a self-chat ${kind === "voice" ? "voice note" : "text message"}.`),
+            trace: message => {
+                if (process.argv.includes("--trace-self")) console.log(message);
+            },
         });
 
         function connect() {
@@ -187,7 +191,8 @@ async function main() {
                 }
             });
             socket.ev.on("messages.upsert", async event => {
-                if (stopped || current !== socket || !ready || event.type !== "notify") return;
+                if (stopped || current !== socket || !ready ||
+                    (event.type !== "notify" && event.type !== "append")) return;
                 try {
                     const self = ownJids(socket);
                     const known = [...self, ...aliases];
