@@ -34,7 +34,7 @@ Reopen the image if the QR refreshes in the terminal. LEO removes the image once
 
 ## Control your laptop
 
-Keep the bridge running in your signed-in Windows session. Text or say “Open YouTube” in **Message yourself**. LEO sends the approved address to your laptop's default browser and replies with the result. Send `/desktop` for the supported apps, sites, project folder and system information. Screenshots and file searches require LEO's local interface. Shell commands are unavailable.
+Keep the bridge running in your signed-in Windows session. Text or say “Open YouTube” in **Message yourself**. LEO requests a new Chrome window if Chrome is installed, then uses Edge or the default browser if needed. Send `/desktop` for the supported apps, sites, project folder and system information. Screenshots and file searches require LEO's local interface. Shell commands are unavailable.
 
 ## Where the data goes
 

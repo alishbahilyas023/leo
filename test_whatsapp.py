@@ -5,6 +5,7 @@ import json
 import unittest
 import wave
 from io import BytesIO
+from pathlib import Path
 from threading import Thread
 from unittest.mock import Mock, patch
 
@@ -18,10 +19,16 @@ class WhatsAppTests(unittest.TestCase):
     def test_text_opens_youtube_and_returns_the_browser_result(self):
         client = Mock()
         service = WhatsAppAssistant(client)
-        with patch("tools.browser.webbrowser.open", return_value=True) as browser, \
-                patch("core.task_executor.audit"):
-            self.assertEqual(service.text("Open theyoutube"), "Sent youtube to the default browser.")
-        browser.assert_called_once_with("https://www.youtube.com/", new=2)
+        executable = Path("chrome.exe")
+        with (
+            patch("tools.browser.sys.platform", "win32"),
+            patch("tools.browser.installed_windows_browser", return_value=("Chrome", executable)),
+            patch("tools.browser.subprocess.Popen") as browser,
+            patch("core.task_executor.audit"),
+        ):
+            browser.return_value.wait.return_value = 0
+            self.assertEqual(service.text("Open theyoutube"), "Requested a new Chrome window for youtube.")
+        browser.assert_called_once_with(["chrome.exe", "--new-window", "https://www.youtube.com/"])
         client.chat.assert_not_called()
 
     def test_voice_command_routes_the_transcript_and_speaks_the_error(self):

@@ -30,14 +30,20 @@ class DesktopTests(unittest.TestCase):
         self.assertIsNone(route("How do I open LinkedIn?"))
 
     def test_browser_only_receives_approved_urls(self):
-        with patch("tools.browser.webbrowser.open", return_value=True) as browser:
+        with (
+            patch("tools.browser.installed_windows_browser", return_value=None),
+            patch("tools.browser.webbrowser.open", return_value=True) as browser,
+        ):
             self.assertIn("linkedin", open_website("linkedin"))
             with self.assertRaisesRegex(ToolError, "approved list"):
                 open_website("https://example.org")
             browser.assert_called_once_with("https://www.linkedin.com/", new=2)
 
     def test_browser_failure_is_reported(self):
-        with patch("tools.browser.webbrowser.open", return_value=False):
+        with (
+            patch("tools.browser.installed_windows_browser", return_value=None),
+            patch("tools.browser.webbrowser.open", return_value=False),
+        ):
             with self.assertRaisesRegex(ToolError, "could not open"):
                 open_website("youtube")
 
