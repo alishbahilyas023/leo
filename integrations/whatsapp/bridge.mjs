@@ -167,7 +167,12 @@ async function main() {
                     const status = lastDisconnect?.error?.output?.statusCode;
                     if ([DisconnectReason.loggedOut, DisconnectReason.badSession, DisconnectReason.forbidden,
                         DisconnectReason.connectionReplaced, DisconnectReason.multideviceMismatch].includes(status)) {
-                        report("WhatsApp ended this link. Check Linked devices on your phone before reconnecting.");
+                        const detail = status === DisconnectReason.forbidden
+                            ? "WhatsApp refused the connection (403). Check your account and Linked devices."
+                            : status === DisconnectReason.connectionReplaced
+                                ? "Another WhatsApp connection replaced this session (440)."
+                                : `WhatsApp ended the link (status ${status}). Check Linked devices before retrying.`;
+                        report(detail);
                         shutdown(1);
                         return;
                     }
