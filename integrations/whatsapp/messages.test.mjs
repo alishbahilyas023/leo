@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { generateWAMessageFromContent } from "@whiskeysockets/baileys";
+import { generateWAMessageFromContent, proto } from "@whiskeysockets/baileys";
 import { openJournal } from "./journal.mjs";
 import { normalizePhone } from "./pairing.mjs";
 import { classify, collectVoice, MAX_VOICE_BYTES, messageHandler, userJid, voiceMediaHost } from "./messages.mjs";
@@ -37,6 +37,15 @@ test("only fresh messages sent by the owner to the exact self chat are admitted"
     const voice = message("v", { ephemeralMessage: { message: { audioMessage: { ptt: true, seconds: 3 } } } },
         { remoteJid: lid });
     assert.equal(classify(voice, self, now).kind, "voice");
+});
+
+test("rejected self-chat updates can be diagnosed without logging message data", () => {
+    const reportReason = input => classify(input, self, now, now, reason => reason);
+    assert.equal(reportReason(message("id", { conversation: "private" }, {}, now - 10)),
+        "timestamp 10s before bridge startup");
+    assert.equal(reportReason({ ...message("id"), messageStubType: proto.WebMessageInfo.StubType.CIPHERTEXT }),
+        "Baileys could not decrypt the message");
+    assert.equal(reportReason(message("id", { protocolMessage: {} })), "WhatsApp protocol update");
 });
 
 test("the journal survives restart, rejects duplicate ids and marks Baileys reply ids", () => {

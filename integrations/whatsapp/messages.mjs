@@ -1,5 +1,7 @@
 // Admit fresh, supported messages sent by this linked account to its own chat.
 
+import { proto } from "@whiskeysockets/baileys";
+
 export const MAX_VOICE_BYTES = 2 * 1024 * 1024;
 const MAX_AGE_SECONDS = 5 * 60;
 
@@ -10,14 +12,16 @@ export function userJid(jid) {
     return `${match[1]}@${match[2] === "c.us" ? "s.whatsapp.net" : match[2]}`;
 }
 
-export function classify(message, ownJids, nowSeconds, notBefore = 0) {
+export function classify(message, ownJids, nowSeconds, notBefore = 0, reject = () => null) {
     const key = message.key;
     const jid = userJid(key?.remoteJid);
-    if (key?.fromMe !== true || !jid || !ownJids.has(jid)) return null;
-    if (typeof key.id !== "string" || !/^[\w-]{1,128}$/.test(key.id)) return null;
+    if (key?.fromMe !== true || !jid || !ownJids.has(jid)) return reject("sender mismatch");
+    if (typeof key.id !== "string" || !/^[\w-]{1,128}$/.test(key.id)) return reject("invalid message ID");
     const timestamp = Number(message.messageTimestamp);
-    if (!Number.isSafeInteger(timestamp) || timestamp < Math.max(notBefore, nowSeconds - MAX_AGE_SECONDS) ||
-        timestamp > nowSeconds + 60) return null;
+    if (!Number.isSafeInteger(timestamp) || timestamp <= 0) return reject("invalid timestamp");
+    if (timestamp > nowSeconds + 60) return reject(`timestamp ${timestamp - nowSeconds}s ahead of PC`);
+    if (timestamp < nowSeconds - MAX_AGE_SECONDS) return reject(`timestamp ${nowSeconds - timestamp}s behind PC`);
+    if (timestamp < notBefore) return reject(`timestamp ${notBefore - timestamp}s before bridge startup`);
     const content = message.message?.ephemeralMessage?.message ?? message.message;
     const text = content?.conversation ?? content?.extendedTextMessage?.text;
     if (typeof text === "string" && text.trim() && text.length <= 4000) {
@@ -26,10 +30,15 @@ export function classify(message, ownJids, nowSeconds, notBefore = 0) {
     const audio = content?.audioMessage;
     if (audio?.ptt === true) {
         if ((audio.fileLength != null && !within(audio.fileLength, MAX_VOICE_BYTES)) ||
-            (audio.seconds != null && !within(audio.seconds, 30))) return null;
+            (audio.seconds != null && !within(audio.seconds, 30))) return reject("voice note exceeds limits");
         return { kind: "voice", jid, id: key.id };
     }
-    return null;
+    if (message.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT) {
+        return reject("Baileys could not decrypt the message");
+    }
+    if (!content) return reject("message has no readable content");
+    if (content.protocolMessage) return reject("WhatsApp protocol update");
+    return reject("unsupported or empty content");
 }
 
 function within(value, limit) {
@@ -81,13 +90,13 @@ export function messageHandler({ journal, ask, download, send, report, progress 
         // The timestamp and exact self-chat checks still reject old history.
         if (event.type !== "notify" && event.type !== "append") return tail;
         for (const message of event.messages) {
-            const input = classify(message, ownJids, Math.floor(now() / 1000), notBefore);
-            if (!input) {
+            const input = classify(message, ownJids, Math.floor(now() / 1000), notBefore, reason => {
                 if (ownJids.has(userJid(message.key?.remoteJid))) {
-                    trace(`Self-chat update ignored (${event.type}; fromMe=${message.key?.fromMe === true}).`);
+                    trace(`Self-chat update ignored (${event.type}; ${reason}).`);
                 }
-                continue;
-            }
+                return null;
+            });
+            if (!input) continue;
             if (journal.isReply(input.id)) continue;
             if (pending >= 6) {
                 report("LEO is busy. Send the request again once a reply arrives.");
