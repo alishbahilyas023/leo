@@ -13,7 +13,7 @@ from security.permissions import ToolError
 from tools.browser_session import ChromeSession, number
 from tools.file_manager import search_files
 from tools.workspace import Workspace, python_version
-from tools.windows_control import control_window, open_settings
+from tools.windows_control import control_window, open_settings, system_volume
 
 LEGACY_REMOTE = {
     "help", "application", "website", "project_folder", "system_info",
@@ -88,6 +88,10 @@ class ApplicationControl:
         add("notepad.write", ("path", "text"), "Save a new document and open in Notepad", workspace.notepad_document,
             approval="Save this new Notepad document?")
         add("windows.settings", ("page",), "Open display, sound, WiFi or Bluetooth Settings", open_settings)
+        add("windows.volume", (), "Read Windows speaker volume", lambda _: system_volume())
+        add("windows.set_volume", ("percent",), "Set Windows speaker volume percent",
+            lambda args: system_volume(number(args["percent"], 0, 100)),
+            approval="Change the Windows speaker volume to this percentage?")
         for operation in ("focus", "minimize", "maximize"):
             add(f"windows.{operation}", ("title",), f"{operation.title()} one named window",
                 lambda args, operation=operation: control_window(operation, args))
@@ -237,7 +241,8 @@ def direct_plan(text: str) -> list[ToolRequest] | None:
         "open chrome": "chrome.open", "open a new tab": "chrome.new_tab", "open a new chrome tab": "chrome.new_tab",
         "close the tab": "chrome.close_tab", "close this tab": "chrome.close_tab", "close tab": "chrome.close_tab",
         "pause youtube": "youtube.pause", "resume youtube": "youtube.resume",
-        "play the first video": "youtube.result",
+        "play the first video": "youtube.result", "check windows volume": "windows.volume",
+        "what is my windows volume": "windows.volume",
     }
     key = clean.casefold().removesuffix(".")
     if key in exact:
@@ -268,6 +273,8 @@ def direct_plan(text: str) -> list[ToolRequest] | None:
         (r"play exact youtube title\s+(.+)", "youtube.title", "title"),
         (r"play (?:youtube )?(?:video|result)\s+([0-9]{1,2})", "youtube.result", "index"),
         (r"(?:set )?youtube volume (?:to )?([0-9]{1,3})\s*%?", "youtube.volume", "percent"),
+        (r"set (?:windows|system|speaker) volume to\s+([0-9]{1,3})\s*(?:%|percent)?",
+         "windows.set_volume", "percent"),
         (r"find\s+(.+?)\s+on\s+(?:this|the current)\s+page", "chrome.find", "text"),
         (r"(?:click|follow|open)\s+(?:the\s+)?link\s+(?:named\s+|labeled\s+)?(.+)", "chrome.link", "label"),
         (r"open\s+(display|sound|wifi|bluetooth)\s+settings", "windows.settings", "page"),

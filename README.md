@@ -38,7 +38,7 @@ Enter `/desktop` to list approved app and website launches, filename search, sys
 
 ## Application automation
 
-Install Playwright in LEO's virtual environment to control a separate Chrome session. LEO uses the installed Chrome browser with a fresh profile. Open Ollama first.
+Install the optional automation dependencies in LEO's virtual environment. Playwright controls the installed Chrome browser with a fresh profile. Pycaw controls Windows speaker volume. Open Ollama first.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-automation.txt
@@ -48,11 +48,11 @@ Install Playwright in LEO's virtual environment to control a separate Chrome ses
 - **Chrome:** “Open Chrome, search for Python jobs in Pakistan, and open the first three results.” LEO opens up to three visible Google results in separate tabs. You can open, switch or close tabs, find page text or follow a named link.
 - **YouTube:** “Search YouTube for machine learning tutorials,” then “Play the first video.” Use “Play exact YouTube title TITLE” to try an exact title, or say “Pause YouTube,” “Resume YouTube,” or “Set YouTube volume to 30.”
 - **Explorer, VS Code, and Notepad:** Choose a folder in LEO's Settings, or start `main.py --search-root PATH` with the full folder path. Try “Create a folder named AI Projects,” “Create a Python file named main.py,” or “Open Driving Care in VS Code.” Use full paths when multiple folders are selected. Copy, move, replace and save requests that require approval show the proposed arguments first.
-- **Windows:** “Open sound settings,” “Maximize the Notepad window,” or “Check my battery percentage.” Window titles must identify a single window.
+- **Windows:** “Open sound settings,” “Maximize the Notepad window,” “Set Windows volume to 30,” or “Check my battery percentage.” Window titles must identify a single window. The speaker-volume change requires approval.
 
 Exact commands use the existing router. For other action requests, local Qwen proposes up to five steps from the application registry. LEO validates the plan and reports the outcome of each attempted step. The GUI **Stop** button and terminal **Ctrl+C** cancel before the next step. An active navigation can take a few seconds to finish. WhatsApp supports the selected browser actions and preserves its separate Gmail approval flow. File operations and window management stay on the laptop.
 
-Browser form submissions, file deletion, installation, system-setting changes, and arbitrary terminal commands are outside the current action registry. The VS Code diagnostic can check the local Python version after approval. Browser pages may require you to resolve a prompt in LEO's Chrome window manually. After Google displays results, “Open the first three results” resumes that part of the task.
+Browser form submissions, file deletion, installation, and arbitrary terminal commands are outside the current action registry. The VS Code diagnostic can check the local Python version after approval. Browser pages may require you to resolve a prompt in LEO's Chrome window manually. After Google displays results, “Open the first three results” resumes that part of the task.
 
 Enter `/memory` to manage saved preferences, selected chat exchanges, desktop task history, and local backups. [Memory commands](docs/USER_GUIDE.md#memory)
 

@@ -3,6 +3,7 @@
 import ctypes
 import os
 import sys
+from contextlib import contextmanager
 from ctypes import wintypes
 from time import monotonic, sleep
 
@@ -14,6 +15,39 @@ SETTINGS = {
     "wifi": "ms-settings:network-wifi",
     "bluetooth": "ms-settings:bluetooth",
 }
+
+
+@contextmanager
+def speaker_volume():
+    if sys.platform != "win32":
+        raise ToolError("Windows speaker volume is available on Windows.")
+    try:
+        from comtypes import COMError, CoInitialize, CoUninitialize
+        from pycaw.pycaw import AudioUtilities
+    except ImportError as exc:
+        raise ToolError("Install requirements-automation.txt for Windows speaker volume.") from exc
+    try:
+        CoInitialize()
+        try:
+            device = AudioUtilities.GetSpeakers()
+            if device is None:
+                raise ToolError("Windows has no default speaker device.")
+            yield device.EndpointVolume
+        finally:
+            CoUninitialize()
+    except COMError as exc:
+        raise ToolError("Windows could not access the default speaker volume.") from exc
+
+
+def system_volume(percent: int | None = None) -> str:
+    with speaker_volume() as volume:
+        if percent is not None:
+            volume.SetMasterVolumeLevelScalar(percent / 100, None)
+        measured = round(volume.GetMasterVolumeLevelScalar() * 100)
+        if percent is not None and abs(measured - percent) > 1:
+            raise ToolError(f"Windows reported {measured}% after the volume change request.")
+        muted = bool(volume.GetMute())
+    return f"Windows speaker volume is {measured}%." + (" The speaker is muted." if muted else "")
 
 
 def open_settings(args):

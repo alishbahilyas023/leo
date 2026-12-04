@@ -1,1 +1,2 @@
 playwright>=1.51,<2
+pycaw>=20251023; sys_platform == "win32"

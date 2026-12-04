@@ -3,6 +3,7 @@
 import json
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from threading import Event
 from unittest.mock import Mock, patch
@@ -92,3 +93,22 @@ class ApplicationTests(unittest.TestCase):
         for value in ("file:///C:/notes.txt", "https://user@example.com", "http://127.0.0.1", "https://localhost"):
             self.assertRaisesToolError(lambda: public_url(value))
         self.assertEqual(public_url("example.com/page"), "https://example.com/page")
+
+    def test_windows_volume_requires_confirmation_and_checks_reported_level(self):
+        plan = self.control.plan("Set Windows volume to 30 percent", self.registry)
+        volume = Mock()
+        volume.GetMasterVolumeLevelScalar.return_value = 0.30
+        volume.GetMute.return_value = 0
+        with (
+            patch("tools.windows_control.speaker_volume", return_value=nullcontext(volume)),
+            patch("core.task_executor.audit"),
+        ):
+            self.assertEqual(self.control.run(plan, self.registry, lambda _: False, self.cancel),
+                             "Action canceled.")
+            volume.SetMasterVolumeLevelScalar.assert_not_called()
+            self.assertEqual(self.control.run(plan, self.registry, lambda _: True, self.cancel),
+                             "Windows speaker volume is 30%.")
+            volume.SetMasterVolumeLevelScalar.assert_called_once_with(0.30, None)
+            volume.GetMasterVolumeLevelScalar.return_value = 0.45
+            self.assertIn("Windows reported 45%", self.control.run(
+                plan, self.registry, lambda _: True, self.cancel))
