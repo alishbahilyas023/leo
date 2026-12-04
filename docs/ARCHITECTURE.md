@@ -16,4 +16,10 @@ The PySide6 desktop app uses the same Qwen client, assistant, router, memory dat
 
 For desktop English, one microphone stream supplies timestamped PCM frames to Silero and an in-memory utterance buffer. When local CUDA and Parakeet are ready, the same frames drive NVIDIA's cache-aware decoder in a separate process. The selector waits for its final result until the configured deadline, then falls back to the full immutable buffer through a resident Whisper worker. Only the accepted transcript reaches the router or Qwen. A stalled worker can be retired without touching the capture stream. [Dual STT setup and measurements](DUAL_STT.md)
 
-Only directories with working code or documentation are created as their phases begin.
+## General-purpose application control
+
+The terminal, PySide6 worker, and WhatsApp webhook use `core/application_control.py`. It first tries deterministic requests, then sends action-like requests to the local Qwen client with a JSON schema. The model sees a catalog of applicable app actions. It proposes up to five steps. Python checks the action names, argument shapes and whether values came from the user, then runs the plan through `core/task_executor.py`. The executor records each attempt and asks for approval when required. Text and voice use the tool outcomes directly. Ordinary English voice chat retains its streaming path.
+
+The application handlers live in `tools/browser_session.py`, `tools/workspace.py`, and `tools/windows_control.py`. Chrome uses a separate Playwright context on a dedicated thread so tabs persist across turns within one LEO session. Browser actions check navigation, page links or media state. Workspace handlers accept paths below a folder chosen on the laptop and verify file writes and moves. Window handlers use Win32 window titles and state checks. OS launch actions report the launch request and any immediate error.
+
+Each action definition declares its parameters, handler, confirmation message and WhatsApp availability. To add a capability, implement the provider action and register its definition in `ApplicationControl.actions()`. Keep confirmations and destination checks in Python. For composite operations, check cancellation between steps and report completed work before reporting a failure.

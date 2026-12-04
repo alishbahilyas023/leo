@@ -98,15 +98,19 @@ class OllamaClient:
             return
         raise OllamaError(f"Model {self.model} is missing. Run ollama pull {self.model}.")
 
-    def chat(self, messages: list[dict[str, str]]) -> str:
+    def chat(self, messages: list[dict[str, str]], *, schema: dict | None = None) -> str:
         """Generate one non-streaming reply for the supplied conversation."""
-        data = self._request("/api/chat", CHAT_TIMEOUT, {
+        body = {
             "model": self.model,
             "messages": messages,
             "stream": False,
             "keep_alive": "1m",
             "options": {"num_ctx": CONTEXT_TOKENS, "num_predict": OUTPUT_TOKENS},
-        })
+        }
+        if schema is not None:
+            body["format"] = schema
+            body["options"].update(temperature=0, num_ctx=4096, num_predict=384)
+        data = self._request("/api/chat", CHAT_TIMEOUT if schema is None else 20, body)
         message = data.get("message")
         answer = message.get("content") if isinstance(message, dict) else None
         if data.get("done") is not True or not isinstance(answer, str) or not answer.strip():

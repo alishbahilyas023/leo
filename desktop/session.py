@@ -2,11 +2,10 @@
 
 from collections.abc import Callable
 from pathlib import Path
+from threading import Event
 
+from core.application_control import ApplicationControl
 from core.assistant import Assistant
-from core.intent_router import route
-from core.task_executor import execute
-from core.tool_registry import build_registry
 from integrations.github.client import handle_github
 from integrations.gmail.commands import GmailCommands
 from integrations.http import IntegrationError
@@ -26,6 +25,7 @@ class DesktopSession:
     def __init__(self, client: OllamaClient) -> None:
         self.client = client
         self.assistant = Assistant(client)
+        self.automation = ApplicationControl(client)
         self.memory = Memory()
         self.gmail = GmailCommands(client)
         self.transcriber = Transcriber()
@@ -50,9 +50,10 @@ class DesktopSession:
         )
 
     def respond(
-        self, text: str, confirm: Callable[[str], bool], *, voice: bool = False, request=None,
+        self, text: str, confirm: Callable[[str], bool], *, voice: bool = False, planned=None,
+        cancel: Event | None = None,
     ) -> str:
-        """Route only user input, keeping model results out of the tool path."""
+        """Run a validated task, integration command, or ordinary chat."""
         prefix, *arguments = text.split(maxsplit=1)
         command = prefix.casefold()
         if not voice:
@@ -69,8 +70,9 @@ class DesktopSession:
             if command == "/reset" and not arguments:
                 self.assistant.reset()
                 return "Conversation context cleared."
-        request = request or route(text)
-        if request is None:
+        cancel = cancel or Event()
+        plan, registry = self.plan(text, cancel) if planned is None else planned
+        if plan is None:
             return self.assistant.ask(text)
         warnings = []
 
@@ -81,5 +83,9 @@ class DesktopSession:
                 except MemoryStoreError as exc:
                     warnings.append(f"Desktop task history was not saved. {exc}")
 
-        result = execute(request, build_registry(self.roots), confirm, record=record)
+        result = self.automation.run(plan, registry, confirm, cancel, record=record)
         return "\n".join((result, *warnings))
+
+    def plan(self, text: str, cancel: Event):
+        registry = self.automation.actions(self.roots, cancel)
+        return self.automation.plan(text, registry), registry

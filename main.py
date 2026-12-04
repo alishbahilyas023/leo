@@ -3,12 +3,11 @@
 import argparse
 import sys
 from pathlib import Path
+from threading import Event
 
 from config import DEFAULT_MODEL
+from core.application_control import ApplicationControl
 from core.assistant import Assistant
-from core.intent_router import route
-from core.task_executor import execute
-from core.tool_registry import build_registry
 from integrations.github.client import handle_github
 from integrations.gmail.commands import GmailCommands
 from integrations.http import IntegrationError
@@ -60,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
     if any(not path.is_dir() or path == Path(path.anchor) for path in roots):
         print("LEO> Select a specific search folder below the drive root.", file=sys.stderr)
         return 1
-    registry = build_registry(roots)
+    automation = ApplicationControl(client)
     assistant = Assistant(client)
     memory = Memory()
     mail = GmailCommands(client)
@@ -86,6 +85,7 @@ def main(argv: list[str] | None = None) -> int:
                 assistant.reset()
                 print("LEO> Conversation cleared.")
             elif question:
+                cancel = Event()
                 try:
                     voice_turn = command in ("/voice", "/wake")
                     prefix, *command_arguments = question.split(maxsplit=1)
@@ -113,10 +113,11 @@ def main(argv: list[str] | None = None) -> int:
                             print("LEO> No speech detected.")
                             continue
                         print(f"You (voice)> {question}")
-                    request = route(question)
+                    registry = automation.actions(roots, cancel)
+                    plan = automation.plan(question, registry)
                     answer = (
-                        execute(request, registry, confirm_action, record=record_task)
-                        if request is not None else assistant.ask(question)
+                        automation.run(plan, registry, confirm_action, cancel, record=record_task)
+                        if plan is not None else assistant.ask(question)
                     )
                     print(f"LEO> {answer}", flush=True)
                     if voice_turn and voice_settings.speak_replies:
@@ -124,11 +125,12 @@ def main(argv: list[str] | None = None) -> int:
                 except (OllamaError, VoiceError, ToolError, MemoryStoreError, IntegrationError) as exc:
                     print(f"LEO> {exc}", file=sys.stderr)
                 except KeyboardInterrupt:
-                    if not voice_turn:
-                        raise
+                    cancel.set()
                     print("\nLEO> Interrupted.")
     except (EOFError, KeyboardInterrupt):
         print()
+    finally:
+        automation.chrome.close()
     return 0
 
 

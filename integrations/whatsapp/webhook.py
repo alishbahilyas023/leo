@@ -6,12 +6,12 @@ import os
 import secrets
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from threading import Thread
+from threading import Event, Thread
 from time import monotonic, sleep
 
 from config import DEFAULT_MODEL
+from core.application_control import ApplicationControl
 from core.assistant import Assistant
-from core.intent_router import route
 from core.task_executor import execute
 from core.tool_registry import build_registry
 from integrations.github.client import handle_github
@@ -33,6 +33,7 @@ DESKTOP_HELP = (
     "File Explorer or the LEO project folder. You can also ask for battery status, "
     "available storage, system health or running apps. Try Play TITLE on YouTube, "
     "Search LinkedIn jobs for ROLE, or Open LinkedIn job ID. "
+    "Try Search YouTube for TITLE and then Play the first video in LEO's Chrome session. "
     "Type /github or /gmail for account commands."
 )
 
@@ -42,6 +43,7 @@ class WhatsAppAssistant:
 
     def __init__(self, client: OllamaClient):
         self.assistant = Assistant(client)
+        self.automation = ApplicationControl(client)
         self.transcriber = Transcriber()
         self.desktop = build_registry(())
         self.gmail = GmailCommands(client)
@@ -59,14 +61,22 @@ class WhatsAppAssistant:
                 if prefix.lower() == "/github":
                     return handle_github(command)
                 return self.mail_command(command)
-            request = route(question)
-            if request is not None:
+            cancel = Event()
+            registry = self.automation.actions((), cancel, remote=True)
+            plan = self.automation.plan(question, registry)
+            if isinstance(plan, list) and len(plan) == 1:
+                request = plan[0]
                 if request.name == "help":
                     return DESKTOP_HELP
                 tool = self.desktop.get(request.name)
-                if request.name not in DESKTOP_ACTIONS or tool is None or tool.confirmation:
+                if request.name in self.desktop and (
+                    request.name not in DESKTOP_ACTIONS or tool.confirmation
+                ):
                     return "Use LEO on the laptop for that action. Send /desktop for WhatsApp commands."
-                return execute(request, self.desktop, lambda _: False)
+                if tool:
+                    return execute(request, self.desktop, lambda _: False)
+            if plan is not None:
+                return self.automation.run(plan, registry, lambda _: False, cancel)
         except (ToolError, IntegrationError) as exc:
             return str(exc)
 
@@ -201,10 +211,14 @@ def main() -> int:
     except OllamaError:
         print("Start Ollama and check that qwen2.5:1.5b is installed.", file=sys.stderr)
         return 1
-    with make_server(token, WhatsAppAssistant(client)) as server:
-        Thread(target=watch_parent, args=(server,), daemon=True).start()
-        print(json.dumps({"port": server.server_port}), flush=True)
-        server.serve_forever()
+    assistant = WhatsAppAssistant(client)
+    try:
+        with make_server(token, assistant) as server:
+            Thread(target=watch_parent, args=(server,), daemon=True).start()
+            print(json.dumps({"port": server.server_port}), flush=True)
+            server.serve_forever()
+    finally:
+        assistant.automation.chrome.close()
     return 0
 
 

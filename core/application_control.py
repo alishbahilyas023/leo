@@ -1,0 +1,289 @@
+"""Per-app action registration, natural-language planning and verified execution."""
+
+import json
+import re
+from pathlib import Path
+from threading import Event
+
+from core.intent_router import ToolRequest, route
+from core.task_executor import execute, validate
+from core.tool_registry import Tool, build_registry
+from llm.ollama_client import OllamaError
+from security.permissions import ToolError
+from tools.browser_session import ChromeSession, number
+from tools.file_manager import search_files
+from tools.workspace import Workspace, python_version
+from tools.windows_control import control_window, open_settings
+
+LEGACY_REMOTE = {
+    "help", "application", "website", "project_folder", "system_info",
+    "youtube_video", "linkedin_jobs", "linkedin_job",
+}
+LOCAL_APPS = {"notepad", "file explorer", "vs code"}
+ACTION_LANGUAGE = re.compile(
+    r"\b(?:open|launch|start|bring up|show|display|navigate|go to|search|find|look up|play|pause|resume|volume|close|switch|"
+    r"minimize|maximize|focus|create|write|save|read|edit|rename|copy|move|organize|run|click|delete|"
+    r"submit|install|send)\b", re.I,
+)
+COMPOUND = re.compile(r"(?:,|\b(?:and|then)\b)\s*(?:then\s+)?(?:open|search|play|create|find|go|switch)\b", re.I)
+UNSUPPORTED = re.compile(r"^(?:delete|erase|remove|install|buy|purchase|submit|send)\b", re.I)
+
+
+class ApplicationControl:
+    def __init__(self, client):
+        self.client = client
+        self.chrome = ChromeSession()
+
+    def actions(self, roots: tuple[Path, ...], cancel: Event, *, remote: bool = False):
+        workspace = Workspace(roots)
+        registry = build_registry(roots)
+
+        def add(name, params, description, handler, *, approval=None, remote_ok=False):
+            registry[name] = Tool(description, handler, confirmation=approval, parameters=params, remote=remote_ok)
+
+        chrome = self.chrome
+        web = {
+            "chrome.open": ((), "Open Chrome", chrome.open, True),
+            "chrome.navigate": (("url",), "Go to a public web address", chrome.go, True),
+            "chrome.google": (("query",), "Search Google", chrome.google, True),
+            "chrome.results": (("count",), "Open first 1–3 Google result tabs", chrome.open_results, True),
+            "chrome.new_tab": ((), "Open a blank tab", chrome.new_tab, True),
+            "chrome.switch_tab": (("index",), "Switch to a numbered tab", chrome.switch_tab, True),
+            "chrome.close_tab": ((), "Close current automation tab", chrome.close_tab, False),
+            "chrome.find": (("text",), "Find visible page text", chrome.find_text, False),
+            "chrome.link": (("label",), "Follow one exact link label", chrome.follow_link, False),
+            "youtube.search": (("query",), "Search YouTube videos", chrome.youtube_search, True),
+            "youtube.channel": (("query",), "Find a YouTube channel", chrome.youtube_channel, True),
+            "youtube.result": (("index",), "Play a numbered YouTube result", chrome.youtube_rank, True),
+            "youtube.play": (("id",), "Play an exact YouTube video ID", chrome.youtube_video, True),
+            "youtube.title": (("title",), "Play the unique exact video title", chrome.youtube_match, True),
+            "youtube.pause": ((), "Pause YouTube", lambda _: chrome.media("pause"), True),
+            "youtube.resume": ((), "Resume YouTube", lambda _: chrome.media("play"), True),
+            "youtube.volume": (("percent",), "Set YouTube volume percent", lambda args: chrome.media(
+                "volume", number(args["percent"], 0, 100)), True),
+        }
+        for name, (params, description, handler, remote_ok) in web.items():
+            add(name, params, description, lambda args, handler=handler: chrome.run(handler, args, cancel),
+                approval="Close the selected Chrome tab?" if name == "chrome.close_tab" else None,
+                remote_ok=remote_ok)
+        add("explorer.open", ("path",), "Open an approved folder",
+            lambda args: workspace.open_in("file explorer", args))
+        add("explorer.folder", ("path",), "Create a new folder", workspace.create_folder)
+        add("explorer.search", ("filename", "folder"), "Search for a filename in an approved folder",
+            lambda args: search_files(args["filename"], (workspace.search_folder(args["folder"]),)))
+        add("explorer.copy", ("source", "destination"), "Copy a file to a new path",
+            lambda args: workspace.transfer(args, copy=True), approval="Copy this file?")
+        add("explorer.move", ("source", "destination"), "Move or rename an item", workspace.transfer,
+            approval="Move or rename this item?")
+        add("vscode.open", ("path",), "Open a file or project in VS Code",
+            lambda args: workspace.open_in("vs code", args))
+        add("vscode.create", ("path",), "Create an empty file", workspace.create_file)
+        add("vscode.read", ("path",), "Read a UTF-8 file", workspace.read_file)
+        add("vscode.edit", ("path", "text"), "Replace UTF-8 file with supplied text", workspace.edit_file,
+            approval="Replace the complete file with this text?")
+        add("vscode.python", (), "Run the fixed Python version diagnostic", python_version,
+            approval="Run the local Python version check?")
+        add("notepad.open", ("path",), "Open a text file in Notepad",
+            lambda args: workspace.open_in("notepad", args))
+        add("notepad.write", ("path", "text"), "Save a new document and open in Notepad", workspace.notepad_document,
+            approval="Save this new Notepad document?")
+        add("windows.settings", ("page",), "Open display, sound, WiFi or Bluetooth Settings", open_settings)
+        for operation in ("focus", "minimize", "maximize"):
+            add(f"windows.{operation}", ("title",), f"{operation.title()} one named window",
+                lambda args, operation=operation: control_window(operation, args))
+        if remote:
+            return {name: tool for name, tool in registry.items() if name in LEGACY_REMOTE or tool.remote}
+        return registry
+
+    def plan(self, text: str, registry: dict[str, Tool]) -> list[ToolRequest] | str | None:
+        """Use exact commands first, then ask the local model for a bounded plan."""
+        fixed = direct_plan(text)
+        if fixed is not None:
+            return fixed
+        exact = route(text)
+        if exact and not COMPOUND.search(strip_prefix(text)):
+            if exact.name == "help":
+                return [exact]
+            if exact.name != "application" or exact.argument in LOCAL_APPS:
+                return [exact]
+            if isinstance(exact.argument, str) and exact.argument.endswith((".exe", ".bat", ".cmd", ".ps1")):
+                raise ToolError("That executable is outside the approved list.")
+        command = strip_polite(strip_prefix(text))
+        if UNSUPPORTED.match(command):
+            return "That desktop action is unavailable. Enter /desktop for supported actions."
+        if not ACTION_LANGUAGE.match(command):
+            return None
+        if len(text) > 1500:
+            return "Use a shorter desktop request, up to 1,500 characters."
+        supported = planner_actions(command, registry)
+        if not supported:
+            return "This interface has no application automation actions."
+        catalog = "\n".join(f"{name}({','.join(tool.parameters)}): {tool.description}"
+                            for name, tool in supported.items())
+        schema = {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["steps"],
+            "properties": {"steps": {"type": "array", "maxItems": 5, "items": {"anyOf": [
+                {
+                    "type": "object", "additionalProperties": False, "required": ["action", "arguments"],
+                    "properties": {
+                        "action": {"const": name},
+                        "arguments": {"type": "object", "additionalProperties": False,
+                                      "required": list(tool.parameters),
+                                      "properties": {key: {"type": "string"} for key in tool.parameters}},
+                    },
+                } for name, tool in supported.items()
+            ]}}},
+        }
+        instructions = (
+            "Plan the user's desktop request using ONLY the listed actions. Copy user-supplied "
+            "values verbatim. For numbers use digit strings. Use {} when no arguments are needed. "
+            "If a detail is missing, any part is unsupported, or this is a question, return steps: []. "
+            "Do not browse for private sources, prepare arbitrary commands or invent paths, text, "
+            "URLs, IDs, targets or values. Choose a single action when it already opens the app. "
+            "For example, navigating to a website uses chrome.navigate alone. Return JSON only.\n" + catalog
+        )
+        try:
+            raw = self.client.chat([
+                {"role": "system", "content": instructions}, {"role": "user", "content": text},
+            ], schema=schema)
+            data = json.loads(raw)
+            if not isinstance(data, dict) or set(data) != {"steps"}:
+                raise ValueError
+            steps = data["steps"]
+            if not isinstance(steps, list) or len(steps) > 5:
+                raise ValueError
+            if not steps:
+                return "Name the app and provide the exact target or value. Use /desktop for supported actions."
+            plan = []
+            for item in steps:
+                if not isinstance(item, dict) or set(item) != {"action", "arguments"}:
+                    raise ValueError
+                action, args = item["action"], item["arguments"]
+                if not isinstance(action, str) or action not in supported or not isinstance(args, dict):
+                    raise ValueError
+                request = ToolRequest(action, args)
+                validate(request, supported)
+                # A model must not silently choose any value for an action.
+                normalized_input = " ".join(text.casefold().split())
+                if any(not grounded(normalized_input, key, value) for key, value in args.items()):
+                    raise ValueError
+                plan.append(request)
+            return plan
+        except (OllamaError, ToolError, TypeError, ValueError):
+            return "LEO could not validate that task. Specify the app, action and target, or use /desktop."
+
+    @staticmethod
+    def run(plan, registry, confirm, cancel: Event, *, record=None) -> str:
+        """Validate the whole plan, then stop on the first failure, decline or cancellation."""
+        if isinstance(plan, str):
+            return plan
+        for request in plan:
+            if request.name not in registry:
+                return "Use LEO on the laptop for that action. Enter /desktop for supported actions."
+            validate(request, registry)
+        outcomes = []
+        for request in plan:
+            if cancel.is_set():
+                outcomes.append("Task canceled before the next action.")
+                break
+            try:
+                output = execute(request, registry, confirm, record=record)
+            except ToolError as exc:
+                outcomes.append(str(exc))
+                break
+            outcomes.append(output)
+            if output == "Action canceled.":
+                break
+        return "\n".join(outcomes)
+
+
+def strip_polite(text: str) -> str:
+    return re.sub(r"^\s*(?:(?:can|could|would) you\s+)?(?:please\s+)?", "", text, flags=re.I)
+
+
+def strip_prefix(text: str) -> str:
+    return re.sub(r"^\s*(?:hey\s+)?leo[,!:\s]+", "", text.strip(), flags=re.I)
+
+
+def grounded(user_input: str, key: str, value: str) -> bool:
+    normalized = " ".join(value.casefold().split())
+    if key == "url":
+        normalized = normalized.removeprefix("https://").removeprefix("http://")
+    return bool(re.search(r"(?<![\w.-])" + re.escape(normalized) + r"(?![\w-])", user_input))
+
+
+def planner_actions(text: str, registry: dict[str, Tool]) -> dict[str, Tool]:
+    apps = set()
+    for pattern, group in (
+        (r"\b(?:chrome|google|browser|website|webpage|web page|tabs?)\b", ("chrome",)),
+        (r"\byou\s*tube\b", ("youtube", "chrome")),
+        (r"\b(?:vs code|vscode|visual studio code)\b", ("vscode", "explorer")),
+        (r"\b(?:explorer|documents)\b", ("explorer",)),
+        (r"\bnotepad\b", ("notepad",)),
+        (r"\b(?:window|windows|settings)\b", ("windows",)),
+    ):
+        if re.search(pattern, text, re.I):
+            apps.update(group)
+    return {name: tool for name, tool in registry.items()
+            if tool.parameters is not None and (not apps or name.split(".", 1)[0] in apps)}
+
+
+def direct_plan(text: str) -> list[ToolRequest] | None:
+    """Cover common voice phrases without invoking the model."""
+    clean = strip_polite(strip_prefix(text)).rstrip(".?!")
+    exact = {
+        "open chrome": "chrome.open", "open a new tab": "chrome.new_tab", "open a new chrome tab": "chrome.new_tab",
+        "close the tab": "chrome.close_tab", "close this tab": "chrome.close_tab", "close tab": "chrome.close_tab",
+        "pause youtube": "youtube.pause", "resume youtube": "youtube.resume",
+        "play the first video": "youtube.result",
+    }
+    key = clean.casefold().removesuffix(".")
+    if key in exact:
+        return [ToolRequest(exact[key], {"index": "1"} if key == "play the first video" else {})]
+    count_words = {"one": "1", "two": "2", "three": "3"}
+    match = re.fullmatch(r"open the first (one|two|three|[123])(?: relevant)? results?", clean, re.I)
+    if match:
+        count = count_words.get(match[1].casefold(), match[1])
+        return [ToolRequest("chrome.results", {"count": count})]
+    match = re.fullmatch(
+        r"(?:open chrome\s*(?:,\s*|\s+)(?:and\s+)?)?(?:google|search google for|search for)\s+"
+        r"(.+?)(?:\s*,?\s+and open the first (one|two|three|[123])(?: relevant)? results?)?",
+        clean, re.I,
+    )
+    if match and (key.startswith(("google ", "search google for ", "open chrome"))
+                  or match[2] or re.search(r"\b(?:tutorials?|online|on the web)\b", match[1], re.I)):
+        steps = [ToolRequest("chrome.google", {"query": match[1].rstrip()})]
+        if match[2]:
+            count = count_words.get(match[2].casefold(), match[2])
+            steps.append(ToolRequest("chrome.results", {"count": count}))
+        return steps
+    patterns = (
+        (r"open (?:the )?website\s+(\S+)", "chrome.navigate", "url"),
+        (r"(?:go to|navigate to)\s+(\S+)", "chrome.navigate", "url"),
+        (r"switch to (?:chrome )?tab\s+([0-9]+)", "chrome.switch_tab", "index"),
+        (r"(?:search|find)\s+(?:for\s+)?(?:the\s+)?(.+?)\s+channel on youtube", "youtube.channel", "query"),
+        (r"search youtube for\s+(.+)", "youtube.search", "query"),
+        (r"play exact youtube title\s+(.+)", "youtube.title", "title"),
+        (r"play (?:youtube )?(?:video|result)\s+([0-9]{1,2})", "youtube.result", "index"),
+        (r"(?:set )?youtube volume (?:to )?([0-9]{1,3})\s*%?", "youtube.volume", "percent"),
+        (r"find\s+(.+?)\s+on\s+(?:this|the current)\s+page", "chrome.find", "text"),
+        (r"(?:click|follow|open)\s+(?:the\s+)?link\s+(?:named\s+|labeled\s+)?(.+)", "chrome.link", "label"),
+        (r"open\s+(display|sound|wifi|bluetooth)\s+settings", "windows.settings", "page"),
+        (r"(?:focus|switch to)\s+(?:the\s+)?(.+?)\s+window", "windows.focus", "title"),
+        (r"minimize\s+(?:the\s+)?(.+?)\s+window", "windows.minimize", "title"),
+        (r"maximize\s+(?:the\s+)?(.+?)\s+window", "windows.maximize", "title"),
+        (r"create (?:a )?folder (?:called|named)\s+(.+)", "explorer.folder", "path"),
+        (r"create (?:a )?(?:python )?file (?:called|named)\s+(.+)", "vscode.create", "path"),
+        (r"open\s+(?:my\s+)?(.+?)(?:\s+project)?\s+in\s+(?:vs code|vscode|visual studio code)",
+         "vscode.open", "path"),
+    )
+    for pattern, action, parameter in patterns:
+        match = re.fullmatch(pattern, clean, re.I)
+        if match:
+            return [ToolRequest(action, {parameter: match[1].strip().strip('"')})]
+    match = re.fullmatch(r"find\s+(?:my\s+)?(.+?)\s+in\s+(.+)", clean, re.I)
+    if match:
+        return [ToolRequest("explorer.search", {"filename": match[1], "folder": match[2]})]
+    return None

@@ -130,8 +130,8 @@ class WhatsAppTests(unittest.TestCase):
                     finally:
                         request.close()
 
-                self.assertEqual(send("/v1/prompt", "application/json", b"{}", "bad")[0], 401)
-                self.assertEqual(send("/v1/voice", "text/plain", b"voice")[0], 415)
+                self.assertEqual(send("/v1/prompt", "application/json", b"", "bad")[0], 401)
+                self.assertEqual(send("/v1/voice", "text/plain", b"")[0], 415)
                 self.assertEqual(send("/v1/prompt", "application/json", b'{"prompt": ""}')[0], 400)
                 status, media, body = send("/v1/prompt", "application/json", b'{"prompt": "Hi"}')
                 self.assertEqual((status, media, json.loads(body)), (200, "application/json", {"reply": "Hello"}))

@@ -145,7 +145,7 @@ class PermissionTests(unittest.TestCase):
     def test_model_output_is_never_routed(self):
         with (
             patch("main.OllamaClient") as factory,
-            patch("main.execute") as execution,
+            patch("core.application_control.execute") as execution,
             patch("builtins.input", side_effect=["Hello", "/exit"]),
             redirect_stdout(io.StringIO()) as output,
         ):

@@ -15,7 +15,6 @@ from desktop.session import DesktopSession
 from desktop.worker import Decision, Worker
 from threading import Event
 
-from core.intent_router import route
 from llm.ollama_client import OllamaError
 from voice.endpoint import SileroStream, record_speech
 from voice.latency import State, VoiceTiming
@@ -118,7 +117,7 @@ class LeoWindow(QMainWindow):
         footer = QHBoxLayout()
         self.status = _label("Ready", "muted")
         footer.addWidget(self.status, 1)
-        self.stop_button = _button("Stop voice", self._stop_voice)
+        self.stop_button = _button("Stop", self._stop_voice)
         self.stop_button.hide()
         footer.addWidget(self.stop_button)
         content.addLayout(footer)
@@ -362,7 +361,8 @@ class LeoWindow(QMainWindow):
             self._append("You", text)
 
         def job(worker):
-            result = self.session.respond(text, worker.confirm)
+            result = (self.session.respond(text, worker.confirm, cancel=worker.stop)
+                      if destination == "chat" else self.session.respond(text, worker.confirm))
             if not worker.stop.is_set():
                 worker.update.emit(destination, result)
 
@@ -464,10 +464,12 @@ class LeoWindow(QMainWindow):
         worker.update.emit("status", "Thinking")
         timing.advance(State.THINKING)
         timing.mark("thinking_started")
-        request = route(text)
-        if request is None and language == "English":
+        planned = self.session.plan(text, worker.stop)
+        if worker.stop.is_set():
+            return "canceled"
+        if planned[0] is None and language == "English":
             return self._stream_voice(worker, text, spoken, timing)
-        result = self.session.respond(text, worker.confirm, voice=True, request=request)
+        result = self.session.respond(text, worker.confirm, voice=True, planned=planned, cancel=worker.stop)
         if not worker.stop.is_set():
             worker.update.emit("chat", result)
             if spoken:
@@ -566,7 +568,7 @@ class LeoWindow(QMainWindow):
 
     def _stop_voice(self) -> None:
         self.wake.setChecked(False)
-        if self.worker is not None and self.kind in {"record", "wake", "speaker"}:
+        if self.worker is not None and self.kind in {"chat", "record", "wake", "speaker"}:
             self.worker.stop.set()
             self.worker.release.set()
 
@@ -614,7 +616,7 @@ class LeoWindow(QMainWindow):
         self.send.setEnabled(not busy or waiting_for_wake)
         self.mic.setEnabled(not busy or self.kind == "record")
         self.wake.setEnabled(not busy or self.kind == "wake")
-        self.stop_button.setVisible(busy and self.kind in {"record", "wake", "speaker"})
+        self.stop_button.setVisible(busy and self.kind in {"chat", "record", "wake", "speaker"})
 
     @Slot(str, str)
     def _update(self, name: str, value: str) -> None:
@@ -698,6 +700,7 @@ class LeoWindow(QMainWindow):
         if self.worker is None:
             self.playback.close()
             self.session.dual_stt.close()
+            self.session.automation.chrome.close()
             event.accept()
             return
         self.closing = True

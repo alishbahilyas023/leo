@@ -29,6 +29,31 @@ def audit(action: str, outcome: str) -> None:
         raise ToolError("Could not write the desktop audit log.") from exc
 
 
+def validate(request: ToolRequest, registry: dict[str, Tool]) -> Tool:
+    """Validate a registered action and its argument shape without side effects."""
+    tool = registry.get(request.name)
+    if tool is None:
+        raise ToolError("This desktop action is unavailable.")
+    argument = request.argument
+    if tool.parameters is not None:
+        if (
+            not isinstance(argument, dict)
+            or set(argument) != set(tool.parameters)
+            or any(not isinstance(value, str) or not value.strip() or len(value) > 4000
+                   or any(not (char.isprintable() or char in "\n\t") for char in value)
+                   for value in argument.values())
+        ):
+            raise ToolError("Invalid or missing parameters for this desktop action.")
+    elif (
+        not isinstance(argument, str)
+        or bool(argument) != tool.takes_argument
+        or len(argument) > 120
+        or not (argument.isprintable() or not argument)
+    ):
+        raise ToolError("Invalid input for this desktop action.")
+    return tool
+
+
 def execute(
     request: ToolRequest,
     registry: dict[str, Tool],
@@ -36,19 +61,13 @@ def execute(
     *,
     record: Callable[[str, str], None] | None = None,
 ) -> str:
-    """Run one registered action, obtaining confirmation from the terminal if needed."""
-    tool = registry.get(request.name)
-    if tool is None:
-        raise ToolError("This desktop action is unavailable.")
+    """Run one validated action with confirmation and an audit record."""
+    tool = validate(request, registry)
     argument = request.argument
-    if (
-        not isinstance(argument, str)
-        or bool(argument) != tool.takes_argument
-        or len(argument) > 120
-        or not (argument.isprintable() or not argument)
-    ):
-        raise ToolError("Invalid input for this desktop action.")
-    if tool.confirmation and not confirm(tool.confirmation):
+    preview = tool.confirmation
+    if preview and isinstance(argument, dict):
+        preview += "\n\n" + json.dumps(argument, ensure_ascii=False, indent=2)
+    if preview and not confirm(preview):
         audit(request.name, "declined")
         if record is not None:
             record(request.name, "declined")

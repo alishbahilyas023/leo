@@ -12,7 +12,7 @@ class ToolRequest:
     """A desktop tool name and its optional text input."""
 
     name: str
-    argument: str = ""
+    argument: str | dict[str, str] = ""
 
 
 _APPS = {"vscode": "vs code", "visual studio code": "vs code", "explorer": "file explorer"}

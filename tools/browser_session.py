@@ -1,0 +1,267 @@
+"""A separate, headed Playwright Chrome session for browser workflows."""
+
+import re
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
+from threading import Event
+from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
+
+from security.permissions import ToolError
+
+GOOGLE = "https://www.google.com/search?"
+YOUTUBE = "https://www.youtube.com/"
+VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+
+
+def public_url(value: str) -> str:
+    """Accept ordinary web navigation URLs only."""
+    value = value.strip()
+    if "://" not in value:
+        value = "https://" + value
+    try:
+        link = urlsplit(value)
+        host = link.hostname or ""
+        if (link.scheme not in {"http", "https"} or link.username is not None
+                or link.port not in {None, 80, 443} or re.search(r"[\s\\]", value)
+                or not re.fullmatch(r"(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,63}", host)
+                or host.endswith((".local", ".localhost", ".internal"))):
+            raise ValueError
+    except ValueError:
+        raise ToolError("Enter a public HTTP or HTTPS website address.") from None
+    return value
+
+
+def number(value: str, low: int, high: int) -> int:
+    if not re.fullmatch(r"[0-9]{1,3}", value) or not low <= int(value) <= high:
+        raise ToolError(f"Enter a number between {low} and {high}.")
+    return int(value)
+
+
+class ChromeSession:
+    """Keep Playwright objects on one thread across GUI, CLI, and webhook turns."""
+
+    def __init__(self):
+        self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="LEO Chrome")
+        self.driver = self.browser = self.context = self.page = None
+        self.cancel = Event()
+
+    def run(self, operation, args, cancel):
+        return self.worker.submit(self.perform, operation, args, cancel).result()
+
+    def perform(self, operation, args, cancel):
+        try:
+            from playwright.sync_api import Error, sync_playwright
+        except ImportError as exc:
+            raise ToolError("Install requirements-automation.txt for interactive Chrome controls.") from exc
+        self.cancel = cancel
+        self.check_cancel()
+        try:
+            if self.browser is None or not self.browser.is_connected():
+                if self.driver is None:
+                    self.driver = sync_playwright().start()
+                self.browser = self.driver.chromium.launch(
+                    channel="chrome", headless=False, timeout=12_000, chromium_sandbox=True,
+                )
+                self.context = self.browser.new_context(accept_downloads=False)
+                self.context.set_default_timeout(6_000)
+                self.page = None
+            return operation(args)
+        except Error as exc:
+            raise ToolError("Chrome could not complete or verify the action. Check the browser window and connection.") from exc
+
+    def close(self):
+        if self.driver is not None:
+            self.worker.submit(self.driver_cleanup).result()
+        self.worker.shutdown()
+
+    def driver_cleanup(self):
+        from playwright.sync_api import Error
+        if self.driver is not None:
+            with suppress(Error):
+                self.driver.stop()
+            self.driver = None
+
+    def check_cancel(self):
+        if self.cancel.is_set():
+            raise ToolError("Task canceled.")
+
+    def active(self):
+        if self.page is None or self.page.is_closed():
+            self.page = self.context.pages[-1] if self.context.pages else self.context.new_page()
+        return self.page
+
+    def navigate(self, value: str):
+        self.check_cancel()
+        page = self.active()
+        url = public_url(value)
+        response = page.goto(url, wait_until="domcontentloaded", timeout=9_000)
+        if response is not None and not response.ok:
+            raise ToolError(f"Chrome reached a page with HTTP status {response.status}.")
+        public_url(page.url)
+        page.bring_to_front()
+        return page
+
+    def open(self, _):
+        self.active().bring_to_front()
+        return "Chrome automation window is available."
+
+    def go(self, args):
+        page = self.navigate(args["url"])
+        return f"Chrome loaded {urlsplit(page.url).hostname}."
+
+    def new_tab(self, _):
+        self.page = self.context.new_page()
+        self.page.bring_to_front()
+        return f"Opened Chrome tab {len(self.context.pages)}."
+
+    def switch_tab(self, args):
+        pages = self.context.pages
+        index = number(args["index"], 1, len(pages))
+        self.page = pages[index - 1]
+        self.page.bring_to_front()
+        return f"Switched to Chrome tab {index}."
+
+    def close_tab(self, _):
+        if not self.context.pages:
+            raise ToolError("There is no open tab in LEO's Chrome session.")
+        page = self.active()
+        page.close()
+        if not page.is_closed():
+            raise ToolError("Chrome did not close the tab.")
+        self.page = None
+        return "Closed the selected Chrome tab."
+
+    def find_text(self, args):
+        text = args["text"].strip()
+        if not text:
+            raise ToolError("Specify the text to find.")
+        count = self.active().get_by_text(text, exact=False).filter(visible=True).count()
+        return f"Found {count} matching page elements." if count else "No matching text on this page."
+
+    def follow_link(self, args):
+        label = args["label"].strip()
+        if not label:
+            raise ToolError("Specify the link label.")
+        page = self.active()
+        links = page.get_by_role("link", name=label, exact=True)
+        if links.count() != 1:
+            raise ToolError("Use the exact label of one link on the current page.")
+        href = links.get_attribute("href")
+        if not href:
+            raise ToolError("That link does not have a navigable address.")
+        opened = self.navigate(urljoin(page.url, href))
+        return f"Followed the link to {urlsplit(opened.url).hostname}."
+
+    def google(self, args):
+        page = self.navigate(GOOGLE + urlencode({"q": args["query"]}))
+        destination = urlsplit(page.url)
+        if destination.hostname == "www.google.com" and destination.path.startswith("/sorry/"):
+            raise ToolError("Google displayed a verification page. Complete it in Chrome to continue the search.")
+        if destination.hostname != "www.google.com" or destination.path != "/search":
+            raise ToolError("Google search needs attention in the browser.")
+        return "Loaded Google search results."
+
+    def open_results(self, args):
+        requested = number(args["count"], 1, 3)
+        page = self.active()
+        if urlsplit(page.url).hostname != "www.google.com" or urlsplit(page.url).path != "/search":
+            raise ToolError("Run a Google search in LEO's Chrome session first.")
+        links = page.locator("a:has(h3)")
+        links.first.wait_for(state="visible")
+        urls = []
+        for index in range(min(links.count(), 30)):
+            href = links.nth(index).get_attribute("href") or ""
+            if not href.startswith(("https://", "http://")):
+                continue
+            with suppress(ToolError):
+                url = public_url(href)
+                if url not in urls and urlsplit(url).hostname != "www.google.com":
+                    urls.append(url)
+            if len(urls) == requested:
+                break
+        if not urls:
+            raise ToolError("No supported Google results were visible. Check the search page.")
+        opened = []
+        for url in urls:
+            if self.cancel.is_set():
+                break
+            self.page = self.context.new_page()
+            try:
+                loaded = self.navigate(url)
+                opened.append(urlsplit(loaded.url).hostname)
+            except (ToolError, self.browser_error):
+                self.page.close()
+                self.page = None
+        if not opened:
+            raise ToolError("No result pages could be verified.")
+        return f"Opened {len(opened)} of {requested} result tabs: {', '.join(opened)}."
+
+    @property
+    def browser_error(self):
+        from playwright.sync_api import Error
+        return Error
+
+    def youtube_search(self, args):
+        query = args["query"]
+        page = self.navigate(YOUTUBE + "results?" + urlencode({"search_query": query}))
+        if urlsplit(page.url).hostname != "www.youtube.com":
+            raise ToolError("YouTube search needs attention in the browser.")
+        return "Loaded YouTube search results."
+
+    def youtube_channel(self, args):
+        self.youtube_search(args)
+        page = self.active()
+        channels = page.locator("ytd-channel-renderer a#main-link")
+        channels.first.wait_for(state="visible")
+        names = channels.all_inner_texts()[:5]
+        return "Found channels: " + ", ".join(" ".join(name.split())[:100] for name in names if name.strip())
+
+    def youtube_rank(self, args):
+        index = number(args["index"], 1, 10)
+        page = self.active()
+        if urlsplit(page.url).hostname != "www.youtube.com" or urlsplit(page.url).path != "/results":
+            raise ToolError("Search YouTube in LEO's Chrome session first.")
+        links = page.locator("ytd-video-renderer a#video-title")
+        links.nth(index - 1).wait_for(state="visible")
+        video = parse_qs(urlsplit(links.nth(index - 1).get_attribute("href") or "").query).get("v", [""])[0]
+        return self.youtube_video({"id": video})
+
+    def youtube_match(self, args):
+        self.youtube_search({"query": args["title"]})
+        links = self.active().locator("ytd-video-renderer a#video-title")
+        links.first.wait_for(state="visible")
+        titles = [" ".join(title.split()) for title in links.all_inner_texts()[:10]]
+        expected = " ".join(args["title"].casefold().split())
+        matches = [index for index, title in enumerate(titles, 1) if title.casefold() == expected]
+        if len(matches) == 1:
+            return self.youtube_rank({"index": str(matches[0])})
+        suggestions = "; ".join(f"{index}. {title[:90]}" for index, title in enumerate(titles[:4], 1))
+        return f"Choose a video by saying Play result followed by its number. {suggestions}"
+
+    def youtube_video(self, args):
+        identifier = args["id"]
+        if not VIDEO_ID.fullmatch(identifier):
+            raise ToolError("Provide an exact YouTube video ID, or search and choose a result number.")
+        self.navigate(YOUTUBE + "watch?" + urlencode({"v": identifier}))
+        return self.media("play")
+
+    def media(self, operation: str, value: int = 0):
+        page = self.active()
+        url = urlsplit(page.url)
+        if url.hostname != "www.youtube.com" or (url.path != "/watch" and not url.path.startswith("/shorts/")):
+            raise ToolError("Open a YouTube video in LEO's Chrome session first.")
+        video = page.locator("video").first
+        video.wait_for(state="attached")
+        if operation == "pause":
+            video.evaluate("video => video.pause()")
+        elif operation == "play" and video.evaluate("video => video.paused"):
+            video.click(timeout=4_000)
+        elif operation == "volume":
+            video.evaluate("(video, level) => {video.volume = level; video.muted = false}", value / 100)
+            if abs(video.evaluate("video => video.volume") - value / 100) > 0.01:
+                raise ToolError("Could not verify the YouTube volume.")
+            return f"YouTube volume set to {value}%."
+        paused = video.evaluate("video => video.paused")
+        if paused != (operation == "pause"):
+            raise ToolError("Could not verify YouTube playback. Check the browser for a prompt.")
+        return "YouTube playback paused." if paused else "YouTube playback started."

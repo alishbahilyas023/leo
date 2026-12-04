@@ -14,6 +14,9 @@ HELP = (
     'Desktop commands\n'
     '  Open VS Code, Notepad, File Explorer, GitHub, LinkedIn or YouTube\n'
     '  Open my project folder\n'
+    '  Open Chrome, search Google for TOPIC, open a new tab or switch to tab NUMBER\n'
+    '  Search YouTube for TITLE, play the first video, pause YouTube or set YouTube volume to 30\n'
+    '  Create a folder named NAME or open PROJECT in VS Code (select a local folder first)\n'
     '  Play TITLE on YouTube or play YOUTUBE_VIDEO_LINK\n'
     '  Search LinkedIn jobs for ROLE or open LinkedIn job ID\n'
     '  Search for README.md (start LEO with --search-root PATH)\n'
@@ -28,9 +31,11 @@ class Tool:
     """A named registry entry with a description, input schema and handler."""
 
     description: str
-    handler: Callable[[str], str]
+    handler: Callable[..., str]
     takes_argument: bool = False
     confirmation: str | None = None
+    parameters: tuple[str, ...] | None = None
+    remote: bool = False
 
 
 def build_registry(roots: tuple[Path, ...]) -> dict[str, Tool]:
