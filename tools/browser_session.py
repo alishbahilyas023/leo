@@ -12,7 +12,11 @@ from tools.browser import VIDEO_ID, youtube_link_id
 
 GOOGLE = "https://www.google.com/search?"
 YOUTUBE = "https://www.youtube.com/"
-YOUTUBE_RESULTS = "ytd-video-renderer a#video-title"
+YOUTUBE_RESULTS = "ytd-video-renderer a#video-title, yt-lockup-view-model a.yt-lockup-view-model__title"
+YOUTUBE_TRANSIENT_NAVIGATION = re.compile(
+    r"net::ERR_(?:TIMED_OUT|CONNECTION_(?:RESET|CLOSED|ABORTED)|NETWORK_CHANGED|HTTP2_PROTOCOL_ERROR)\b"
+    r'|interrupted by another navigation to "chrome-error://chromewebdata/"'
+)
 YOUTUBE_SKIP = (
     "#movie_player :is(button.ytp-skip-ad-button, button.ytp-ad-skip-button, "
     "button.ytp-skip-ad-button-modern, button.ytp-ad-skip-button-modern, "
@@ -103,6 +107,9 @@ class ChromeSession:
                 self.context = self.browser.new_context(accept_downloads=False)
                 self.context.set_default_timeout(6_000)
                 self.page = None
+        except Error as exc:
+            raise ToolError("Chrome couldn't start LEO's browser session. Check that Chrome is installed and try again.") from exc
+        try:
             return operation(args)
         except Error as exc:
             raise ToolError("Chrome could not complete or verify the action. Check the browser window and connection.") from exc
@@ -239,10 +246,55 @@ class ChromeSession:
         from playwright.sync_api import Error
         return Error
 
+    @property
+    def browser_timeout(self):
+        from playwright.sync_api import TimeoutError
+        return TimeoutError
+
+    def youtube_navigate(self, url: str, stage: str):
+        """Retry a temporary load failure once for an explicit YouTube navigation."""
+        for attempt in range(2):
+            try:
+                return self.navigate(url)
+            except self.browser_error as exc:
+                if self.browser is not None and not self.browser.is_connected():
+                    raise ToolError("Chrome closed while opening YouTube. Send the command again to reopen it.") from exc
+                transient = isinstance(exc, self.browser_timeout) or YOUTUBE_TRANSIENT_NAVIGATION.search(str(exc))
+                if attempt or not transient:
+                    raise ToolError(f"Chrome couldn't load the YouTube {stage}. Check the connection and try again.") from exc
+                self.check_cancel()
+                failed_page = self.page
+                # Chrome may still be committing its error document on the first tab.
+                try:
+                    self.page = self.context.new_page()
+                except self.browser_error as recovery_error:
+                    raise ToolError("Chrome couldn't open another tab to retry YouTube.") from recovery_error
+                if failed_page is not None and failed_page.url.startswith("chrome-error://"):
+                    with suppress(self.browser_error):
+                        failed_page.close()
+
+    def youtube_results(self, index: int = 0):
+        """Wait for a usable result instead of taking a snapshot while the list loads."""
+        page = self.active()
+        url = urlsplit(page.url)
+        if url.hostname != "www.youtube.com" or url.path != "/results":
+            raise ToolError("Search YouTube in LEO's Chrome session first.")
+        results = page.locator(YOUTUBE_RESULTS).filter(visible=True)
+        try:
+            results.nth(index).wait_for(state="visible", timeout=12_000)
+        except self.browser_error as exc:
+            if page.is_closed():
+                raise ToolError("The YouTube search tab closed before the results loaded.") from exc
+            raise ToolError("YouTube opened the search, but the requested video results didn't load. "
+                            "Check the YouTube window or try a more specific search.") from exc
+        return results
+
     def youtube_search(self, args):
         query = args["query"]
-        page = self.navigate(YOUTUBE + "results?" + urlencode({"search_query": query}))
+        page = self.youtube_navigate(YOUTUBE + "results?" + urlencode({"search_query": query}), "search page")
         url = urlsplit(page.url)
+        if url.hostname in {"consent.youtube.com", "accounts.google.com"}:
+            raise ToolError("YouTube is asking for consent or sign-in in Chrome. Complete the prompt and try again.")
         if url.hostname != "www.youtube.com" or url.path != "/results":
             raise ToolError("YouTube search needs attention in the browser.")
         return "Loaded YouTube search results."
@@ -257,11 +309,7 @@ class ChromeSession:
 
     def youtube_rank(self, args):
         index = number(args["index"], 1, 10)
-        page = self.active()
-        if urlsplit(page.url).hostname != "www.youtube.com" or urlsplit(page.url).path != "/results":
-            raise ToolError("Search YouTube in LEO's Chrome session first.")
-        link = page.locator(YOUTUBE_RESULTS).nth(index - 1)
-        link.wait_for(state="visible")
+        link = self.youtube_results(index - 1).nth(index - 1)
         video = youtube_link_id(urljoin(YOUTUBE, link.get_attribute("href") or ""))
         if video is None:
             raise ToolError("That search result has no playable YouTube video link.")
@@ -273,11 +321,11 @@ class ChromeSession:
                                "that video", "this video", "the video", "a song"}:
             return "Tell me the song or video title. You can include the artist or channel."
         self.youtube_search({"query": query})
-        links = self.active().locator(YOUTUBE_RESULTS)
-        links.first.wait_for(state="visible")
+        links = self.youtube_results()
         rows = links.evaluate_all("""links => links.slice(0, 10).map(link => ({
             title: link.getAttribute('title') || link.textContent || '',
-            channel: link.closest('ytd-video-renderer')?.querySelector('#channel-name')?.textContent || '',
+            channel: link.closest('ytd-video-renderer, yt-lockup-view-model')
+                ?.querySelector('#channel-name, yt-content-metadata-view-model')?.textContent || '',
             href: link.href,
         }))""")
         best = None
@@ -296,8 +344,7 @@ class ChromeSession:
 
     def youtube_match(self, args):
         self.youtube_search({"query": args["title"]})
-        links = self.active().locator(YOUTUBE_RESULTS)
-        links.first.wait_for(state="visible")
+        links = self.youtube_results()
         titles = [" ".join(title.split()) for title in links.all_inner_texts()[:10]]
         expected = " ".join(args["title"].casefold().split())
         matches = [index for index, title in enumerate(titles, 1) if title.casefold() == expected]
@@ -310,7 +357,9 @@ class ChromeSession:
         identifier = args["id"]
         if not VIDEO_ID.fullmatch(identifier):
             raise ToolError("That is not a valid video ID. To search by title, say “Play TITLE on YouTube.”")
-        page = self.navigate(YOUTUBE + "watch?" + urlencode({"v": identifier}))
+        page = self.youtube_navigate(YOUTUBE + "watch?" + urlencode({"v": identifier}), "video page")
+        if urlsplit(page.url).hostname in {"consent.youtube.com", "accounts.google.com"}:
+            raise ToolError("YouTube is asking for consent or sign-in in Chrome. Complete the prompt and try again.")
         if youtube_link_id(page.url) != identifier:
             raise ToolError("YouTube did not open the selected video.")
         return self.media("play")
@@ -321,7 +370,13 @@ class ChromeSession:
         if url.hostname != "www.youtube.com" or (url.path != "/watch" and not url.path.startswith("/shorts/")):
             raise ToolError("Open a YouTube video in LEO's Chrome session first.")
         video = page.locator("video.html5-main-video").filter(visible=True).first
-        video.wait_for(state="attached")
+        try:
+            video.wait_for(state="visible", timeout=12_000)
+        except self.browser_error as exc:
+            if page.is_closed():
+                raise ToolError("The YouTube tab closed before playback started.") from exc
+            raise ToolError("YouTube opened the video page, but the player didn't appear. "
+                            "Check Chrome for a playback or sign-in prompt.") from exc
         if operation == "pause":
             video.evaluate("video => video.pause()")
             if not video.evaluate("video => video.paused"):
@@ -340,21 +395,30 @@ class ChromeSession:
     def start_youtube_playback(self, page, video):
         """Start playback without toggling it and verify motion after any pre-roll."""
         started = monotonic()
-        deadline = started + 7
+        deadline = started + 12
         in_ad = False
         position = None
         next_play = next_skip = started
         play_requested = False
         while monotonic() < deadline:
             self.check_cancel()
-            state = video.evaluate(YOUTUBE_STATE, timeout=1_500)
+            try:
+                state = video.evaluate(YOUTUBE_STATE, timeout=1_500)
+            except self.browser_timeout:
+                # The active video element can disappear briefly between ad and content.
+                position = None
+                continue
+            except self.browser_error as exc:
+                if page.is_closed():
+                    raise ToolError("The YouTube tab closed before playback could be verified.") from exc
+                raise ToolError("The YouTube player changed while Chrome was verifying playback. Try Resume YouTube.") from exc
             now = monotonic()
             if state["ad"] != in_ad:
                 in_ad = state["ad"]
                 position = None
                 play_requested = False
                 next_play = now
-                deadline = max(deadline, started + 65 if in_ad else now + 7)
+                deadline = max(deadline, started + 65 if in_ad else now + 12)
 
             if in_ad and now >= next_skip and self.press_youtube_button(page, YOUTUBE_SKIP):
                 next_skip = now + 0.8
@@ -367,10 +431,13 @@ class ChromeSession:
                     if play_requested:
                         # If autoplay was blocked, use the player's explicit Play control.
                         self.press_youtube_button(page, YOUTUBE_PLAY)
-                    video.evaluate(
-                        "video => { if (video.paused || video.ended) void video.play().catch(() => {}); }",
-                        timeout=1_500,
-                    )
+                    try:
+                        video.evaluate(
+                            "video => { if (video.paused || video.ended) void video.play().catch(() => {}); }",
+                            timeout=1_500,
+                        )
+                    except self.browser_timeout:
+                        pass
                     play_requested = True
                     next_play = now + 1
             elif not in_ad:
@@ -386,9 +453,9 @@ class ChromeSession:
 
     def press_youtube_button(self, page, selector: str) -> bool:
         button = page.locator(selector).filter(visible=True).first
-        if not button.is_visible() or not button.is_enabled():
-            return False
         try:
+            if not button.is_visible() or not button.is_enabled(timeout=800):
+                return False
             button.click(timeout=800)
         except self.browser_error:
             # The player can replace its controls during the ad-to-video transition.

@@ -96,15 +96,15 @@ class WhatsAppTests(unittest.TestCase):
             patch("core.task_executor.audit"),
             patch.object(chrome, "run", side_effect=lambda operation, args, cancel: operation(args)),
             patch.object(chrome, "youtube_search") as search,
-            patch.object(chrome, "active") as active,
+            patch.object(chrome, "youtube_results") as results,
             patch.object(chrome, "youtube_video") as play,
         ):
-            active.return_value.locator.return_value.evaluate_all.return_value = rows
+            results.return_value.evaluate_all.return_value = rows
             self.assertEqual(service.voice(b"note"), b"OggSreply")
             search.assert_called_once_with({"query": "Shape of You by Ed Sheeran"})
             play.assert_called_once_with({"id": "JGwWNGJdvx8"})
             tts.assert_called_once_with("Started YouTube playback for Shape of You (Official Music Video).")
-            active.return_value.locator.return_value.evaluate_all.return_value = rows[:1]
+            results.return_value.evaluate_all.return_value = rows[:1]
             play.reset_mock()
             self.assertIn("found no clear match", service.text("Play Shape of You by Ed Sheeran on YouTube"))
             play.assert_not_called()

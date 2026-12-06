@@ -122,6 +122,51 @@ class ApplicationTests(unittest.TestCase):
         video.click.assert_not_called()
         page.locator.assert_not_called()
 
+    def test_youtube_retries_a_temporary_navigation_error_once(self):
+        class BrowserError(Exception):
+            pass
+
+        chrome = self.control.chrome
+        chrome.context = Mock()
+        page = Mock(url="https://www.youtube.com/results?search_query=music")
+        expired = BrowserError("net::ERR_CONNECTION_RESET")
+        with (
+            patch.object(type(chrome), "browser_error", BrowserError),
+            patch.object(type(chrome), "browser_timeout", TimeoutError),
+            patch.object(chrome, "navigate", side_effect=[expired, page]) as navigate,
+        ):
+            self.assertEqual(chrome.youtube_search({"query": "music"}), "Loaded YouTube search results.")
+            self.assertEqual(navigate.call_count, 2)
+            navigate.reset_mock(side_effect=True)
+            navigate.side_effect = [
+                BrowserError('Navigation is interrupted by another navigation to "chrome-error://chromewebdata/"'),
+                page,
+            ]
+            self.assertEqual(chrome.youtube_search({"query": "music"}), "Loaded YouTube search results.")
+            self.assertEqual(navigate.call_count, 2)
+            navigate.reset_mock(side_effect=True)
+            navigate.side_effect = [expired, expired]
+            error = self.assertRaisesToolError(lambda: chrome.youtube_search({"query": "music"}))
+            self.assertIn("couldn't load the YouTube search page", str(error))
+            self.assertEqual(navigate.call_count, 2)
+            self.assertEqual(chrome.context.new_page.call_count, 3)
+
+    def test_youtube_recovers_when_the_video_element_temporarily_disappears(self):
+        chrome = self.control.chrome
+        page, video = Mock(), Mock()
+        video.evaluate.side_effect = [
+            {"ad": False, "paused": False, "ended": False, "position": 10},
+            TimeoutError("video replaced"),
+            {"ad": False, "paused": False, "ended": False, "position": .1},
+            {"ad": False, "paused": False, "ended": False, "position": .4},
+        ]
+        with (
+            patch.object(type(chrome), "browser_timeout", TimeoutError),
+            patch("tools.browser_session.monotonic", side_effect=[0, 0, 0, .2, .4, .4, .6, .6]),
+        ):
+            chrome.start_youtube_playback(page, video)
+        video.click.assert_not_called()
+
     def test_youtube_skips_visible_ad_then_verifies_actual_video(self):
         chrome = self.control.chrome
         page, video = Mock(), Mock()
