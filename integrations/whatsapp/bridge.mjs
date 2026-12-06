@@ -9,6 +9,7 @@ import makeWASocket, {
 } from "@whiskeysockets/baileys";
 import qrcode from "qrcode-terminal";
 import imageQr from "qrcode";
+import { beginWhatsAppActivity } from "./activity.mjs";
 import { openJournal } from "./journal.mjs";
 import { startWebhook } from "./local-api.mjs";
 import { askPhone } from "./pairing.mjs";
@@ -90,6 +91,7 @@ async function main() {
         const aliases = new Set();
         const handler = messageHandler({
             journal,
+            beginActivity: () => beginWhatsAppActivity(process.env.LOCALAPPDATA),
             ask(kind, value) {
                 if (stopped) throw new Error("Bridge is shutting down.");
                 return api.ask(kind, value);

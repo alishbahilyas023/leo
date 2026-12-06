@@ -82,15 +82,34 @@ test("the bridge serializes text and voice, ignores history and suppresses repli
     const seen = new Set();
     const results = [];
     const reports = [];
+    let active = false;
+    let completed = 0;
     const onUpsert = messageHandler({
         journal: {
             isReply: id => id.startsWith("reply-"),
             replyId: id => "reply-" + id,
             claim: id => !seen.has(id) && Boolean(seen.add(id)),
         },
-        ask: async (kind, input) => kind === "voice" ? Buffer.concat([input, Buffer.from(" output")]) : "text output",
-        download: async () => Buffer.from("audio"),
-        send: async (input, answer, id) => results.push([input.kind, String(answer), id]),
+        beginActivity() {
+            assert.equal(active, false);
+            active = true;
+            return () => {
+                active = false;
+                completed += 1;
+            };
+        },
+        ask: async (kind, input) => {
+            assert(active);
+            return kind === "voice" ? Buffer.concat([input, Buffer.from(" output")]) : "text output";
+        },
+        download: async () => {
+            assert(active);
+            return Buffer.from("audio");
+        },
+        send: async (input, answer, id) => {
+            assert(active);
+            results.push([input.kind, String(answer), id]);
+        },
         report: text => reports.push(text),
         now: () => now * 1000,
     });
@@ -109,6 +128,8 @@ test("the bridge serializes text and voice, ignores history and suppresses repli
     assert.deepEqual(results, [["text", "text output", "reply-t"], ["voice", "audio output", "reply-v"],
         ["text", "text output", "reply-fresh-append"]]);
     assert.deepEqual(reports, []);
+    assert.equal(completed, 3);
+    assert.equal(active, false);
 });
 
 test("audio input is bounded and the downloader accepts only WhatsApp media origins", async () => {

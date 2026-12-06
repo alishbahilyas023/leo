@@ -80,7 +80,7 @@ export function voiceMediaHost(message) {
 }
 
 export function messageHandler({ journal, ask, download, send, report, progress = () => {},
-    trace = () => {}, now = Date.now }) {
+    trace = () => {}, beginActivity = () => () => {}, now = Date.now }) {
     let pending = 0;
     let tail = Promise.resolve();
     const notBefore = Math.floor(now() / 1000);
@@ -106,6 +106,7 @@ export function messageHandler({ journal, ask, download, send, report, progress 
             pending += 1;
             progress(input.kind);
             tail = tail.then(async () => {
+                const endActivity = beginActivity();
                 try {
                     const request = input.kind === "voice" ? await download(message) : input.text;
                     const answer = await ask(input.kind, request);
@@ -114,6 +115,7 @@ export function messageHandler({ journal, ask, download, send, report, progress 
                     report(error instanceof BridgeMessageError ? error.message :
                         "Could not complete a WhatsApp request. Check the connection or try again.");
                 } finally {
+                    endActivity();
                     pending -= 1;
                 }
             });

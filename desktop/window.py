@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSpinBox, QStackedWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
+from desktop.activity import desktop_activity
 from desktop.session import DesktopSession
 from desktop.worker import Decision, Worker
 from threading import Event
@@ -361,10 +362,11 @@ class LeoWindow(QMainWindow):
             self._append("You", text)
 
         def job(worker):
-            result = (self.session.respond(text, worker.confirm, cancel=worker.stop)
-                      if destination == "chat" else self.session.respond(text, worker.confirm))
-            if not worker.stop.is_set():
-                worker.update.emit(destination, result)
+            with desktop_activity():
+                result = (self.session.respond(text, worker.confirm, cancel=worker.stop)
+                          if destination == "chat" else self.session.respond(text, worker.confirm))
+                if not worker.stop.is_set():
+                    worker.update.emit(destination, result)
 
         self._start(job, "Working", destination)
 
@@ -394,7 +396,8 @@ class LeoWindow(QMainWindow):
             measured.mark("wake_word_detected")
         outcome = "failed"
         try:
-            outcome = self._process_voice(worker, release, language, spoken, options, measured, detector, wake)
+            with desktop_activity():
+                outcome = self._process_voice(worker, release, language, spoken, options, measured, detector, wake)
         finally:
             measured.advance(State.IDLE)
             measured.log("canceled" if worker.stop.is_set() else outcome)

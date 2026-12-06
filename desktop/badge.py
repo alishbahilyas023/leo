@@ -3,9 +3,11 @@
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QLockFile, QPoint, QSettings, QStandardPaths, Qt, QProcess
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QRegion
+from PySide6.QtCore import QElapsedTimer, QLockFile, QPoint, QProcess, QRectF, QSettings, QStandardPaths, Qt, QTimer
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QAbstractButton, QApplication, QMenu, QMessageBox
+
+from desktop.activity import activity_directory, is_leo_active
 
 PROJECT = Path(__file__).resolve().parents[1]
 ARTWORK = Path(__file__).with_name("leo-hud.png")
@@ -29,6 +31,24 @@ class LeoBadge(QAbstractButton):
         self.setMask(QRegion(0, 0, BADGE_SIZE, BADGE_SIZE, QRegion.RegionType.Ellipse))
         self.artwork = QPixmap(str(ARTWORK))
         self.setWindowIcon(QIcon(self.artwork))
+        if not self.artwork.isNull():
+            self.artwork = self.artwork.scaled(
+                BADGE_SIZE * 2, BADGE_SIZE * 2, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        self.angle = 0.0
+        self.artwork_center = QPainterPath()
+        self.artwork_center.addEllipse(QRectF(16.5, 16.5, 29, 29))
+        self.artwork_rings = QPainterPath()
+        self.artwork_rings.addRect(QRectF(self.rect()))
+        self.artwork_rings = self.artwork_rings.subtracted(self.artwork_center)
+        self.activity_path = activity_directory()
+        self.spin_clock = QElapsedTimer()
+        self.spin_timer = QTimer(self, interval=40)
+        self.spin_timer.timeout.connect(self.spin_frame)
+        self.activity_timer = QTimer(self, interval=180)
+        self.activity_timer.timeout.connect(self.check_activity)
+        self.activity_timer.start()
         self.settings = QSettings("LEO", "DesktopBadge")
         self.press_position = None
         self.dragged = False
@@ -38,6 +58,20 @@ class LeoBadge(QAbstractButton):
         bounds = screen.availableGeometry()
         default = QPoint(bounds.right() - BADGE_SIZE - MARGIN, bounds.bottom() - BADGE_SIZE - MARGIN)
         self.move(self.on_screen(self.settings.value("position", default, QPoint)))
+
+    def check_activity(self) -> None:
+        active = is_leo_active(self.activity_path)
+        if active and not self.spin_timer.isActive():
+            self.spin_clock.start()
+            self.spin_timer.start()
+        elif not active and self.spin_timer.isActive():
+            self.spin_timer.stop()
+            self.angle = 0.0
+            self.update()
+
+    def spin_frame(self) -> None:
+        self.angle = self.spin_clock.elapsed() % 3600 / 10
+        self.update()
 
     def on_screen(self, position: QPoint) -> QPoint:
         screen = QApplication.screenAt(position + QPoint(BADGE_SIZE // 2, BADGE_SIZE // 2))
@@ -57,8 +91,21 @@ class LeoBadge(QAbstractButton):
                 painter.drawEllipse(self.rect().adjusted(2, 2, -2, -2))
                 painter.setPen(QColor("#f4f7ff"))
                 painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "LEO")
-            else:
+            elif not self.angle:
                 painter.drawPixmap(self.rect(), self.artwork)
+            else:
+                painter.save()
+                painter.setClipPath(self.artwork_center)
+                painter.drawPixmap(self.rect(), self.artwork)
+                painter.restore()
+                painter.save()
+                painter.setClipPath(self.artwork_rings)
+                center = BADGE_SIZE / 2
+                painter.translate(center, center)
+                painter.rotate(self.angle)
+                painter.translate(-center, -center)
+                painter.drawPixmap(self.rect(), self.artwork)
+                painter.restore()
             if self.hasFocus():
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.setPen(QPen(QColor("#f4f7ff"), 1, Qt.PenStyle.DotLine))

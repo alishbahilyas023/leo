@@ -2,16 +2,20 @@
 
 import os
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event
+from time import time
 from unittest.mock import Mock, patch
 
 try:
-    from PySide6.QtCore import QTimer
+    from PySide6.QtCore import QRect, QTimer
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLineEdit
 except ImportError:
     QApplication = None
 else:
+    from desktop.badge import LeoBadge
     from desktop.session import DesktopSession
     from desktop.window import LeoWindow
 
@@ -24,6 +28,7 @@ class GuiTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication(["LEO test"])
 
     def setUp(self):
+        self.enterContext(patch("desktop.activity.activity_directory", return_value=None))
         self.enterContext(patch("desktop.window.SileroStream"))
         self.enterContext(patch("desktop.window.Microphone.status"))
         self.enterContext(patch("desktop.window.VoiceTiming.log"))
@@ -62,6 +67,25 @@ class GuiTests(unittest.TestCase):
         release.set()
         self.wait_until(lambda: self.window.worker is None)
         self.assertIn("The result.", self.window.history.toPlainText())
+
+    def test_badge_animates_for_a_whatsapp_pulse_and_stops_when_it_expires(self):
+        with TemporaryDirectory() as folder:
+            badge = LeoBadge()
+            self.addCleanup(badge.close)
+            badge.activity_path = Path(folder)
+            badge.show()
+            still = badge.grab().toImage()
+            marker = badge.activity_path / "whatsapp.pulse"
+            marker.touch()
+            self.wait_until(lambda: badge.angle > 12)
+            rotating = badge.grab().toImage()
+            self.assertNotEqual(still, rotating)
+            letters = QRect(20, 26, 23, 11)
+            self.assertEqual(still.copy(letters), rotating.copy(letters))
+            old = time() - 5
+            os.utime(marker, (old, old))
+            self.wait_until(lambda: not badge.spin_timer.isActive())
+            self.assertEqual(badge.angle, 0)
 
     def test_hold_to_talk_dispatches_transcript_and_speaks_reply(self):
         def recording(release, *, timeout):
