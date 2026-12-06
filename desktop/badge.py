@@ -3,11 +3,12 @@
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QLockFile, QPoint, QRectF, QSettings, QStandardPaths, Qt, QProcess
-from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRegion
+from PySide6.QtCore import QLockFile, QPoint, QSettings, QStandardPaths, Qt, QProcess
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QAbstractButton, QApplication, QMenu, QMessageBox
 
 PROJECT = Path(__file__).resolve().parents[1]
+ARTWORK = Path(__file__).with_name("leo-hud.png")
 BADGE_SIZE = 62
 MARGIN = 18
 
@@ -26,6 +27,8 @@ class LeoBadge(QAbstractButton):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setFixedSize(BADGE_SIZE, BADGE_SIZE)
         self.setMask(QRegion(0, 0, BADGE_SIZE, BADGE_SIZE, QRegion.RegionType.Ellipse))
+        self.artwork = QPixmap(str(ARTWORK))
+        self.setWindowIcon(QIcon(self.artwork))
         self.settings = QSettings("LEO", "DesktopBadge")
         self.press_position = None
         self.dragged = False
@@ -47,34 +50,19 @@ class LeoBadge(QAbstractButton):
     def paintEvent(self, event):
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            disc = QRectF(2, 2, 58, 58)
-            fill = QLinearGradient(6, 8, 56, 60)
-            fill.setColorAt(0, QColor("#293a64") if self.underMouse() else QColor("#1c2c4d"))
-            fill.setColorAt(1, QColor("#101527"))
-            rim = QLinearGradient(10, 10, 57, 59)
-            rim.setColorAt(0, QColor("#72e6f6"))
-            rim.setColorAt(1, QColor("#9e8dfa"))
-            painter.setBrush(fill)
-            painter.setPen(QPen(QBrush(rim), 2.5 if self.hasFocus() else 1.6))
-            painter.drawEllipse(disc)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor("#78e6f6"))
-            painter.drawEllipse(QRectF(28, 13, 6, 6))
-            lettering = QPainterPath()
-            lettering.moveTo(16, 25)
-            lettering.lineTo(16, 38)
-            lettering.lineTo(23, 38)
-            lettering.moveTo(34, 25)
-            lettering.lineTo(27, 25)
-            lettering.lineTo(27, 38)
-            lettering.lineTo(34, 38)
-            lettering.moveTo(27, 31.5)
-            lettering.lineTo(33, 31.5)
-            lettering.addRoundedRect(QRectF(38, 25, 9, 13), 4.5, 4.5)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(QColor("#f4f7ff"), 2.2, Qt.PenStyle.SolidLine,
-                                Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-            painter.drawPath(lettering)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            if self.artwork.isNull():
+                painter.setBrush(QColor("#101527"))
+                painter.setPen(QPen(QColor("#72e6f6"), 1.6))
+                painter.drawEllipse(self.rect().adjusted(2, 2, -2, -2))
+                painter.setPen(QColor("#f4f7ff"))
+                painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "LEO")
+            else:
+                painter.drawPixmap(self.rect(), self.artwork)
+            if self.hasFocus():
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(QColor("#f4f7ff"), 1, Qt.PenStyle.DotLine))
+                painter.drawEllipse(self.rect().adjusted(1, 1, -1, -1))
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
