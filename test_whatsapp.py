@@ -16,6 +16,22 @@ from voice.microphone import VoiceError
 
 
 class WhatsAppTests(unittest.TestCase):
+    def test_common_app_requests_skip_model_planning(self):
+        client = Mock()
+        service = WhatsAppAssistant(client)
+        with (
+            patch.object(service.automation, "run", return_value="Done") as browser,
+            patch("integrations.whatsapp.webhook.execute", return_value="Done") as legacy,
+            patch("integrations.whatsapp.webhook.handle_github", return_value="Commits") as github,
+        ):
+            self.assertEqual(service.text("Open YouTube and search for Python tutorials"), "Done")
+            self.assertEqual(browser.call_args.args[0][0].name, "youtube.search")
+            self.assertEqual(service.text("Find Python jobs in Pakistan on LinkedIn"), "Done")
+            self.assertEqual(legacy.call_args.args[0].argument, "Python jobs in Pakistan")
+            self.assertEqual(service.text("Show me the latest commits for alishbahilyas023/leo"), "Commits")
+            github.assert_called_once_with("commits alishbahilyas023/leo")
+        client.chat.assert_not_called()
+
     def test_phone_approval_is_required_and_single_use_for_desktop_changes(self):
         service = WhatsAppAssistant(Mock())
         with (

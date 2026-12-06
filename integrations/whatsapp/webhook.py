@@ -3,6 +3,7 @@
 import hmac
 import json
 import os
+import re
 import secrets
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -11,7 +12,7 @@ from threading import Event, Thread
 from time import monotonic, sleep
 
 from config import DEFAULT_MODEL
-from core.application_control import ApplicationControl
+from core.application_control import ApplicationControl, strip_polite, strip_prefix
 from core.assistant import Assistant
 from core.task_executor import execute
 from core.task_executor import validate
@@ -73,6 +74,15 @@ class WhatsAppAssistant:
 
     def reply(self, question: str, *, voice: bool = False) -> str:
         try:
+            github = re.fullmatch(
+                r"(?:show(?: me)?|list|check|get)\s+(?:the\s+)?(?:latest\s+|open\s+)?"
+                r"(commits|issues|pull requests)\s+(?:for|in|on|of)\s+(?:the\s+)?(?:github\s+)?"
+                r"([A-Za-z0-9-]+/[A-Za-z0-9_.-]+?)(?:[.!?])?",
+                strip_polite(strip_prefix(question)), re.I,
+            )
+            if github:
+                action = {"pull requests": "pulls"}.get(github[1].lower(), github[1].lower())
+                return handle_github(f"{action} {github[2]}")
             prefix, _, command = question.strip().partition(" ")
             if prefix.lower() in {"/approve", "/preview", "/cancel"}:
                 if voice:

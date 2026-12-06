@@ -245,10 +245,23 @@ def direct_plan(text: str) -> list[ToolRequest] | None:
         "pause youtube": "youtube.pause", "resume youtube": "youtube.resume",
         "play the first video": "youtube.result", "check windows volume": "windows.volume",
         "what is my windows volume": "windows.volume",
+        "pause the video": "youtube.pause", "pause video": "youtube.pause",
+        "resume the video": "youtube.resume", "resume video": "youtube.resume",
     }
     key = clean.casefold().removesuffix(".")
     if key in exact:
         return [ToolRequest(exact[key], {"index": "1"} if key == "play the first video" else {})]
+    match = re.fullmatch(
+        r"(?:open you\s*tube[, ]+(?:and\s+)?(?:search for|find)|search you\s*tube for)\s+(.+)", clean, re.I,
+    )
+    if match:
+        return [ToolRequest("youtube.search", {"query": match[1]})]
+    match = re.fullmatch(
+        r"(?:open linkedin[, ]+(?:and\s+)?(?:search for|find)|(?:search for|find|look for))\s+"
+        r"(.+?)(?:\s+on linkedin)?", clean, re.I,
+    )
+    if match and ("linkedin" in key and re.search(r"\bjobs?\b", match[1], re.I)):
+        return [ToolRequest("linkedin_jobs", match[1])]
     count_words = {"one": "1", "two": "2", "three": "3"}
     match = re.fullmatch(r"open the first (one|two|three|[123])(?: relevant)? results?", clean, re.I)
     if match:
