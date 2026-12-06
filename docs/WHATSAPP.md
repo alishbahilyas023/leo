@@ -45,6 +45,16 @@ Keep the bridge running in your signed-in Windows session. Text or say “Open Y
 
 Account commands require the existing GitHub and Gmail setup in [Installation](INSTALLATION.md). Gmail reading and sending require their separate OAuth permissions.
 
+## Start automatically on Windows sign-in
+
+After pairing, run this once from the LEO folder:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\integrations\whatsapp\startup.ps1
+```
+
+LEO runs in your signed-in Windows session, reuses the WhatsApp link, and tries again if the bridge exits. Keep the laptop awake and online for phone requests. To allow file tools from WhatsApp, rerun the installer with `-WorkspaceFolder "C:\full\path\to\your\folder"`. Choose only the folder you want to expose to phone commands. For actions requiring confirmation, type `/preview` after a voice request, then type the displayed `/approve` command. `/cancel` discards the pending plan. The startup log is in `%LOCALAPPDATA%\LEO\whatsapp\startup.log`. Disable automatic launch in Task Scheduler under **LEO WhatsApp**.
+
 ## Where the data goes
 
 Baileys connects to WhatsApp as the linked device. It sends each accepted message to LEO over a private, authenticated HTTP webhook on `127.0.0.1` with a different token and ephemeral port on each launch. Qwen, Whisper, and Windows voice synthesis run locally. Your messages and replies travel through WhatsApp. The bridge keeps recent conversation context in memory, and audio conversion uses memory. Voice-note replies use mono Ogg Opus with WhatsApp's push-to-talk flag.

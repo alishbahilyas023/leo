@@ -16,6 +16,21 @@ from voice.microphone import VoiceError
 
 
 class WhatsAppTests(unittest.TestCase):
+    def test_phone_approval_is_required_and_single_use_for_desktop_changes(self):
+        service = WhatsAppAssistant(Mock())
+        with (
+            patch("core.application_control.system_volume", return_value="Volume set.") as change,
+            patch("core.task_executor.audit"),
+        ):
+            self.assertIn("Type /preview", service.reply("Set Windows volume to 30", voice=True))
+            preview = service.text("/preview")
+            self.assertIn("30", preview)
+            command = preview.split("Type ", 1)[1].split(" within", 1)[0]
+            change.assert_not_called()
+            self.assertEqual(service.text(command), "Volume set.")
+            change.assert_called_once_with(30)
+            self.assertIn("No pending", service.text(command))
+
     def test_account_commands_require_text_and_explicit_email_confirmation(self):
         service = WhatsAppAssistant(Mock())
         preview = "To: example@example.com\n\nThank you.\n\nSend this exact reply through Gmail?"

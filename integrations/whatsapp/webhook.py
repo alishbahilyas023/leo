@@ -6,6 +6,7 @@ import os
 import secrets
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from threading import Event, Thread
 from time import monotonic, sleep
 
@@ -13,6 +14,7 @@ from config import DEFAULT_MODEL
 from core.application_control import ApplicationControl
 from core.assistant import Assistant
 from core.task_executor import execute
+from core.task_executor import validate
 from core.tool_registry import build_registry
 from integrations.github.client import handle_github
 from integrations.gmail.commands import GmailCommands
@@ -35,6 +37,8 @@ DESKTOP_HELP = (
     "Search LinkedIn jobs for ROLE, or Open LinkedIn job ID. "
     "Try Search YouTube for TITLE and then Play the first video in LEO's Chrome session. "
     "Type /github or /gmail for account commands."
+    " Window controls and approved workspace actions are also available. "
+    "For sensitive actions, review the preview and type the approval code."
 )
 
 
@@ -48,6 +52,21 @@ class WhatsAppAssistant:
         self.desktop = build_registry(())
         self.gmail = GmailCommands(client)
         self.mail_confirmation: tuple[str, str, float] | None = None
+        self.desktop_confirmation = None
+        self.roots = self.load_roots()
+
+    @staticmethod
+    def load_roots() -> tuple[Path, ...]:
+        """Read explicitly selected roots from the local launcher environment."""
+        roots = []
+        for value in filter(None, os.environ.get("LEO_WHATSAPP_ROOTS", "").split(os.pathsep)):
+            try:
+                folder = Path(value).resolve(strict=True)
+            except (OSError, RuntimeError, ValueError):
+                continue
+            if folder.is_dir() and folder != Path(folder.anchor):
+                roots.append(folder)
+        return tuple(dict.fromkeys(roots))
 
     def text(self, question: str) -> str:
         return self.reply(question)
@@ -55,6 +74,24 @@ class WhatsAppAssistant:
     def reply(self, question: str, *, voice: bool = False) -> str:
         try:
             prefix, _, command = question.strip().partition(" ")
+            if prefix.lower() in {"/approve", "/preview", "/cancel"}:
+                if voice:
+                    return "Type /preview to review this action and approve or cancel it from WhatsApp."
+                pending = self.desktop_confirmation
+                if pending is None or monotonic() >= pending[3]:
+                    self.desktop_confirmation = None
+                    return "No pending desktop action. Send your request again."
+                code, plan, preview, _ = pending
+                if prefix.lower() == "/preview":
+                    return preview
+                self.desktop_confirmation = None
+                if prefix.lower() == "/cancel":
+                    return "Desktop action canceled."
+                if not secrets.compare_digest(command.strip().encode(), code.encode()):
+                    return "Approval code did not match. Send the desktop request again."
+                cancel = Event()
+                registry = self.automation.actions(self.roots, cancel, remote=True, phone_control=True)
+                return self.automation.run(plan, registry, lambda _: True, cancel)
             if prefix.lower() in {"/gmail", "/github"}:
                 if voice:
                     return f"Type {prefix.lower()} in WhatsApp to review account details in text."
@@ -62,7 +99,7 @@ class WhatsAppAssistant:
                     return handle_github(command)
                 return self.mail_command(command)
             cancel = Event()
-            registry = self.automation.actions((), cancel, remote=True)
+            registry = self.automation.actions(self.roots, cancel, remote=True, phone_control=True)
             plan = self.automation.plan(question, registry)
             if isinstance(plan, list) and len(plan) == 1:
                 request = plan[0]
@@ -75,6 +112,20 @@ class WhatsAppAssistant:
                     return "Use LEO on the laptop for that action. Send /desktop for WhatsApp commands."
                 if tool:
                     return execute(request, self.desktop, lambda _: False)
+            if isinstance(plan, list) and all(request.name in registry for request in plan):
+                tools = [validate(request, registry) for request in plan]
+                if any(tool.confirmation for tool in tools):
+                    self.desktop_confirmation = None
+                    preview = "\n".join(
+                        f"{tool.description}\n{json.dumps(request.argument, ensure_ascii=False)}"
+                        for request, tool in zip(plan, tools)
+                    )
+                    if len(preview) > 12_000:
+                        return "This plan is too long to preview in WhatsApp. Shorten the request."
+                    code = f"{secrets.randbelow(1_000_000):06d}"
+                    preview += f"\n\nType /approve {code} within five minutes, or /cancel."
+                    self.desktop_confirmation = (code, plan, preview, monotonic() + 300)
+                    return "This task needs approval. Type /preview to see the exact plan and code." if voice else preview
             if plan is not None:
                 return self.automation.run(plan, registry, lambda _: False, cancel)
         except (ToolError, IntegrationError) as exc:

@@ -34,7 +34,8 @@ class ApplicationControl:
         self.client = client
         self.chrome = ChromeSession()
 
-    def actions(self, roots: tuple[Path, ...], cancel: Event, *, remote: bool = False):
+    def actions(self, roots: tuple[Path, ...], cancel: Event, *, remote: bool = False,
+                phone_control: bool = False):
         workspace = Workspace(roots)
         registry = build_registry(roots)
 
@@ -96,7 +97,8 @@ class ApplicationControl:
             add(f"windows.{operation}", ("title",), f"{operation.title()} one named window",
                 lambda args, operation=operation: control_window(operation, args))
         if remote:
-            return {name: tool for name, tool in registry.items() if name in LEGACY_REMOTE or tool.remote}
+            return {name: tool for name, tool in registry.items()
+                    if name in LEGACY_REMOTE or tool.remote or (phone_control and tool.parameters is not None)}
         return registry
 
     def plan(self, text: str, registry: dict[str, Tool]) -> list[ToolRequest] | str | None:

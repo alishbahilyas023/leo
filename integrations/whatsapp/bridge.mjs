@@ -65,6 +65,10 @@ async function main() {
     process.once("SIGINT", () => shutdown());
     process.once("SIGTERM", () => shutdown());
     try {
+        const { state, saveCreds } = await useMultiFileAuthState(auth);
+        if (process.argv.includes("--background") && !state.creds.registered) {
+            throw new Error("Pair WhatsApp interactively before enabling background startup.");
+        }
         api = await startWebhook(join(project, ".venv", "Scripts", "python.exe"), project, () => {
             report("The local webhook stopped. Restart the bridge.");
             shutdown(1);
@@ -73,7 +77,6 @@ async function main() {
             api.close();
             return;
         }
-        const { state, saveCreds } = await useMultiFileAuthState(auth);
         const phoneNumber = usePairingCode && !state.creds.registered ? await askPhone() : null;
         let pairingCodeShown = false;
         if (phoneNumber) console.log("Phone-number pairing selected. Waiting for WhatsApp to request a code.");
@@ -145,6 +148,11 @@ async function main() {
                         report("Could not request a pairing code. Restart and check the number and connection.");
                         shutdown(1);
                     });
+                }
+                if (qr && process.argv.includes("--background")) {
+                    report("WhatsApp needs to be linked again interactively.");
+                    shutdown(1);
+                    return;
                 }
                 if (qr && !usePairingCode) {
                     console.log("QR mode. To pair by phone number, stop the bridge and run npm.cmd run pair --prefix integrations/whatsapp.");
