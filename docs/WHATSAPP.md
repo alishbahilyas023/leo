@@ -38,7 +38,7 @@ Keep the bridge running in your signed-in Windows session. Text or say “Open Y
 
 ## YouTube, LinkedIn, GitHub and Gmail
 
-- Say or type “Play TITLE on YouTube” to open search results. Paste a specific video link after `Play` to open that video directly.
+- Say or type “Open YouTube and play TITLE by ARTIST” or “Play TITLE on YouTube.” LEO searches and starts a matching video in its Chrome window. If it cannot find a clear match, include the artist or channel. Use “Search YouTube for TITLE” to browse results without starting playback, or paste a video link after `Play` to play that video directly.
 - Say or type “Search LinkedIn jobs for Python developer” or “Open LinkedIn job ID” with the numeric ID. The listing opens for you to review and apply in the browser.
 - Type `/github` for repository activity commands, such as `/github commits OWNER/REPO`. These commands read activity or open a repository.
 - Type `/gmail unread` to list up to five unread inbox messages. Use `/gmail read ID` or `/gmail summary ID`, then `/gmail draft ID INSTRUCTIONS` to prepare a threaded reply. Type `/gmail send` to preview the exact recipient and message. Use the single-use code in the preview within five minutes to approve it. This workflow sends email details in your WhatsApp self-chat when requested.

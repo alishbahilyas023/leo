@@ -34,7 +34,7 @@ DESKTOP_ACTIONS = {
 DESKTOP_HELP = (
     "From WhatsApp you can open YouTube, GitHub, LinkedIn, Notepad, VS Code, "
     "File Explorer or the LEO project folder. You can also ask for battery status, "
-    "available storage, system health or running apps. Try Play TITLE on YouTube, "
+    "available storage, system health or running apps. Say Open YouTube and play TITLE to search and play, "
     "Search LinkedIn jobs for ROLE, or Open LinkedIn job ID. "
     "Try Search YouTube for TITLE and then Play the first video in LEO's Chrome session. "
     "Type /github or /gmail for account commands."

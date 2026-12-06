@@ -71,15 +71,44 @@ class WhatsAppTests(unittest.TestCase):
         service = WhatsAppAssistant(Mock())
         with patch("tools.browser._open_browser", return_value="Window requested") as browser, \
                 patch("core.task_executor.audit"):
-            service.text("Play Tom & Jerry on YouTube")
-            self.assertEqual(browser.call_args.args[1],
-                             "https://www.youtube.com/results?search_query=Tom+%26+Jerry")
-            service.text("Play https://youtu.be/dQw4w9WgXcQ?si=test")
+            service.text("Open https://youtu.be/dQw4w9WgXcQ?si=test")
             self.assertEqual(browser.call_args.args[1],
                              "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
             service.text("Search LinkedIn jobs for Python developer")
             self.assertEqual(browser.call_args.args[1],
                              "https://www.linkedin.com/jobs/search/?keywords=Python+developer")
+
+    def test_voice_request_searches_and_plays_in_one_turn(self):
+        client = Mock()
+        service = WhatsAppAssistant(client)
+        chrome = service.automation.chrome
+        service.transcriber = Mock(**{
+            "transcribe_pcm.return_value": "Hey Leo, open YouTube and play Shape of You by Ed Sheeran.",
+        })
+        rows = [
+            {"title": "Unrelated song", "channel": "Ed Sheeran", "href": "https://youtu.be/dQw4w9WgXcQ"},
+            {"title": "Shape of You (Official Music Video)", "channel": "Ed Sheeran",
+             "href": "https://www.youtube.com/watch?v=JGwWNGJdvx8"},
+        ]
+        with (
+            patch("integrations.whatsapp.webhook.decode_note", return_value=b"pcm"),
+            patch("integrations.whatsapp.webhook.synthesize_note", return_value=b"OggSreply") as tts,
+            patch("core.task_executor.audit"),
+            patch.object(chrome, "run", side_effect=lambda operation, args, cancel: operation(args)),
+            patch.object(chrome, "youtube_search") as search,
+            patch.object(chrome, "active") as active,
+            patch.object(chrome, "youtube_video") as play,
+        ):
+            active.return_value.locator.return_value.evaluate_all.return_value = rows
+            self.assertEqual(service.voice(b"note"), b"OggSreply")
+            search.assert_called_once_with({"query": "Shape of You by Ed Sheeran"})
+            play.assert_called_once_with({"id": "JGwWNGJdvx8"})
+            tts.assert_called_once_with("Started YouTube playback for Shape of You (Official Music Video).")
+            active.return_value.locator.return_value.evaluate_all.return_value = rows[:1]
+            play.reset_mock()
+            self.assertIn("found no clear match", service.text("Play Shape of You by Ed Sheeran on YouTube"))
+            play.assert_not_called()
+        client.chat.assert_not_called()
 
     def test_text_opens_youtube_and_returns_the_browser_result(self):
         client = Mock()

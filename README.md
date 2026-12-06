@@ -46,7 +46,7 @@ Install the optional automation dependencies in LEO's virtual environment. Playw
 ```
 
 - **Chrome:** “Open Chrome, search for Python jobs in Pakistan, and open the first three results.” LEO opens up to three visible Google results in separate tabs. You can open, switch or close tabs, find page text or follow a named link.
-- **YouTube:** “Search YouTube for machine learning tutorials,” then “Play the first video.” Use “Play exact YouTube title TITLE” to try an exact title, or say “Pause YouTube,” “Resume YouTube,” or “Set YouTube volume to 30.”
+- **YouTube:** “Open YouTube and play TITLE by ARTIST” searches and starts a matching result. To browse first, say “Search YouTube for machine learning tutorials,” then “Play the first video.” You can also pause, resume, and set the video volume.
 - **Explorer, VS Code, and Notepad:** Choose a folder in LEO's Settings, or start `main.py --search-root PATH` with the full folder path. Try “Create a folder named AI Projects,” “Create a Python file named main.py,” or “Open Driving Care in VS Code.” Use full paths when multiple folders are selected. Copy, move, replace and save requests that require approval show the proposed arguments first.
 - **Windows:** “Open sound settings,” “Maximize the Notepad window,” “Set Windows volume to 30,” or “Check my battery percentage.” Window titles must identify a single window. The speaker-volume change requires approval.
 

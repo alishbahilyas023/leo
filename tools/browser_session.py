@@ -4,13 +4,35 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from threading import Event
-from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
+from urllib.parse import urlencode, urljoin, urlsplit
 
 from security.permissions import ToolError
+from tools.browser import VIDEO_ID, youtube_link_id
 
 GOOGLE = "https://www.google.com/search?"
 YOUTUBE = "https://www.youtube.com/"
-VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+YOUTUBE_RESULTS = "ytd-video-renderer a#video-title"
+
+
+def video_match(title: str, channel: str, query: str) -> int:
+    """Rank by the title and channel shown by YouTube, preserving its order on ties."""
+    def words(text: str) -> list[str]:
+        return re.findall(r"[^\W_]+", text.casefold())
+
+    wanted = words(query)
+    title_words = words(title)
+    if not wanted:
+        return 0
+    if wanted == title_words:
+        return 3
+    phrase = " ".join(wanted)
+    if f" {phrase} " in f" {' '.join(title_words)} ":
+        return 2
+    keywords = set(wanted) - {"the", "a", "an", "by", "and", "official"}
+    available = set(title_words + words(channel))
+    if keywords and keywords.intersection(title_words) and keywords.issubset(available):
+        return 1
+    return 0
 
 
 def public_url(value: str) -> str:
@@ -204,7 +226,8 @@ class ChromeSession:
     def youtube_search(self, args):
         query = args["query"]
         page = self.navigate(YOUTUBE + "results?" + urlencode({"search_query": query}))
-        if urlsplit(page.url).hostname != "www.youtube.com":
+        url = urlsplit(page.url)
+        if url.hostname != "www.youtube.com" or url.path != "/results":
             raise ToolError("YouTube search needs attention in the browser.")
         return "Loaded YouTube search results."
 
@@ -221,14 +244,43 @@ class ChromeSession:
         page = self.active()
         if urlsplit(page.url).hostname != "www.youtube.com" or urlsplit(page.url).path != "/results":
             raise ToolError("Search YouTube in LEO's Chrome session first.")
-        links = page.locator("ytd-video-renderer a#video-title")
-        links.nth(index - 1).wait_for(state="visible")
-        video = parse_qs(urlsplit(links.nth(index - 1).get_attribute("href") or "").query).get("v", [""])[0]
+        link = page.locator(YOUTUBE_RESULTS).nth(index - 1)
+        link.wait_for(state="visible")
+        video = youtube_link_id(urljoin(YOUTUBE, link.get_attribute("href") or ""))
+        if video is None:
+            raise ToolError("That search result has no playable YouTube video link.")
         return self.youtube_video({"id": video})
+
+    def youtube_search_and_play(self, args):
+        query = args["query"].strip()
+        if query.casefold() in {"it", "that", "that song", "this song", "the song",
+                               "that video", "this video", "the video", "a song"}:
+            return "Tell me the song or video title. You can include the artist or channel."
+        self.youtube_search({"query": query})
+        links = self.active().locator(YOUTUBE_RESULTS)
+        links.first.wait_for(state="visible")
+        rows = links.evaluate_all("""links => links.slice(0, 10).map(link => ({
+            title: link.getAttribute('title') || link.textContent || '',
+            channel: link.closest('ytd-video-renderer')?.querySelector('#channel-name')?.textContent || '',
+            href: link.href,
+        }))""")
+        best = None
+        best_score = 0
+        for row in rows:
+            title = " ".join(row["title"].split())
+            identifier = youtube_link_id(row["href"])
+            score = video_match(title, row["channel"], query)
+            if identifier and score > best_score:
+                best, best_score = (title, identifier), score
+        if best is None:
+            return f'I searched YouTube for "{query[:120]}" but found no clear match. Add the artist or channel.'
+        title, identifier = best
+        self.youtube_video({"id": identifier})
+        return f"Started YouTube playback for {title[:180]}."
 
     def youtube_match(self, args):
         self.youtube_search({"query": args["title"]})
-        links = self.active().locator("ytd-video-renderer a#video-title")
+        links = self.active().locator(YOUTUBE_RESULTS)
         links.first.wait_for(state="visible")
         titles = [" ".join(title.split()) for title in links.all_inner_texts()[:10]]
         expected = " ".join(args["title"].casefold().split())
@@ -241,8 +293,10 @@ class ChromeSession:
     def youtube_video(self, args):
         identifier = args["id"]
         if not VIDEO_ID.fullmatch(identifier):
-            raise ToolError("Provide an exact YouTube video ID, or search and choose a result number.")
-        self.navigate(YOUTUBE + "watch?" + urlencode({"v": identifier}))
+            raise ToolError("That is not a valid video ID. To search by title, say “Play TITLE on YouTube.”")
+        page = self.navigate(YOUTUBE + "watch?" + urlencode({"v": identifier}))
+        if youtube_link_id(page.url) != identifier:
+            raise ToolError("YouTube did not open the selected video.")
         return self.media("play")
 
     def media(self, operation: str, value: int = 0):

@@ -15,6 +15,7 @@ WEBSITES = {
     "linkedin": "https://www.linkedin.com/",
     "youtube": "https://www.youtube.com/",
 }
+VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 
 
 def installed_windows_browser() -> tuple[str, Path] | None:
@@ -41,25 +42,33 @@ def open_website(name: str) -> str:
     return _open_browser(name, url)
 
 
+def youtube_link_id(value: str) -> str | None:
+    """Extract a video ID from the approved YouTube link formats."""
+    try:
+        link = urlsplit(value)
+    except ValueError:
+        return None
+    if link.scheme not in {"http", "https"}:
+        return None
+    identifier = ""
+    if link.netloc.lower() == "youtu.be":
+        identifier = link.path.removeprefix("/")
+    elif link.netloc.lower() in {"youtube.com", "www.youtube.com", "m.youtube.com"}:
+        if link.path == "/watch":
+            identifier = parse_qs(link.query).get("v", [""])[0]
+        elif link.path.startswith(("/shorts/", "/live/")):
+            identifier = link.path.split("/")[-1]
+    return identifier if VIDEO_ID.fullmatch(identifier) else None
+
+
 def open_youtube_video(value: str) -> str:
     """Open an exact video when given its ID or link, or search by title."""
     value = value.strip()
-    if re.fullmatch(r"[A-Za-z0-9_-]{11}", value):
+    if VIDEO_ID.fullmatch(value):
         identifier = value
     elif value.startswith(("https://", "http://")):
-        try:
-            link = urlsplit(value)
-        except ValueError as exc:
-            raise ToolError("Enter a valid YouTube video link.") from exc
-        identifier = ""
-        if link.netloc.lower() == "youtu.be":
-            identifier = link.path.removeprefix("/")
-        elif link.netloc.lower() in {"youtube.com", "www.youtube.com", "m.youtube.com"}:
-            if link.path == "/watch":
-                identifier = parse_qs(link.query).get("v", [""])[0]
-            elif link.path.startswith(("/shorts/", "/live/")):
-                identifier = link.path.split("/")[-1]
-        if not re.fullmatch(r"[A-Za-z0-9_-]{11}", identifier):
+        identifier = youtube_link_id(value)
+        if identifier is None:
             raise ToolError("Enter a YouTube video link or search by title.")
     else:
         return _open_browser("YouTube search results", WEBSITES["youtube"] + "results?" +

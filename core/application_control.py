@@ -10,6 +10,7 @@ from core.task_executor import execute, validate
 from core.tool_registry import Tool, build_registry
 from llm.ollama_client import OllamaError
 from security.permissions import ToolError
+from tools.browser import VIDEO_ID, youtube_link_id
 from tools.browser_session import ChromeSession, number
 from tools.file_manager import search_files
 from tools.workspace import Workspace, python_version
@@ -58,6 +59,8 @@ class ApplicationControl:
             "youtube.result": (("index",), "Play a numbered YouTube result", chrome.youtube_rank, True),
             "youtube.play": (("id",), "Play an exact YouTube video ID", chrome.youtube_video, True),
             "youtube.title": (("title",), "Play the unique exact video title", chrome.youtube_match, True),
+            "youtube.play_title": (("query",), "Search YouTube and play a matching song or video by title",
+                                   chrome.youtube_search_and_play, True),
             "youtube.pause": ((), "Pause YouTube", lambda _: chrome.media("pause"), True),
             "youtube.resume": ((), "Resume YouTube", lambda _: chrome.media("play"), True),
             "youtube.volume": (("percent",), "Set YouTube volume percent", lambda args: chrome.media(
@@ -137,7 +140,10 @@ class ApplicationControl:
                         "action": {"const": name},
                         "arguments": {"type": "object", "additionalProperties": False,
                                       "required": list(tool.parameters),
-                                      "properties": {key: {"type": "string"} for key in tool.parameters}},
+                                      "properties": {key: (
+                                          {"type": "string", "pattern": f"^{VIDEO_ID.pattern}$"}
+                                          if name == "youtube.play" and key == "id" else {"type": "string"}
+                                      ) for key in tool.parameters}},
                     },
                 } for name, tool in supported.items()
             ]}}},
@@ -148,7 +154,9 @@ class ApplicationControl:
             "If a detail is missing, any part is unsupported, or this is a question, return steps: []. "
             "Do not browse for private sources, prepare arbitrary commands or invent paths, text, "
             "URLs, IDs, targets or values. Choose a single action when it already opens the app. "
-            "For example, navigating to a website uses chrome.navigate alone. Return JSON only.\n" + catalog
+            "For example, navigating to a website uses chrome.navigate alone. For a song or video title "
+            "use youtube.play_title with the user's title and artist. Use youtube.play only for a literal "
+            "video ID. Return JSON only.\n" + catalog
         )
         try:
             raw = self.client.chat([
@@ -171,6 +179,8 @@ class ApplicationControl:
                     raise ValueError
                 request = ToolRequest(action, args)
                 validate(request, supported)
+                if action == "youtube.play" and not VIDEO_ID.fullmatch(args["id"]):
+                    raise ValueError
                 # A model must not silently choose any value for an action.
                 normalized_input = " ".join(text.casefold().split())
                 if any(not grounded(normalized_input, key, value) for key, value in args.items()):
@@ -236,6 +246,42 @@ def planner_actions(text: str, registry: dict[str, Tool]) -> dict[str, Tool]:
             if tool.parameters is not None and (not apps or name.split(".", 1)[0] in apps)}
 
 
+def youtube_play_request(text: str) -> ToolRequest | None:
+    """Keep titles, search-result numbers, and literal video IDs separate."""
+    open_youtube = r"(?:(?:open(?: up)?|go to)\s+(?:the\s+)?you\s*tube\s*(?:,\s*|\s+)(?:(?:and|then)\s+)?)?"
+    request = re.sub(rf"^{open_youtube}", "", text, flags=re.I)
+    search_then_play = re.fullmatch(
+        r"(?:search(?:\s+you\s*tube)?\s+for|find|look for)\s+(.+?)\s*,?\s+"
+        r"(?:(?:and|then)\s+)+(?:play(?:\s+(?:it|that song|the song|the video))?)(?:\s+on\s+you\s*tube)?",
+        request, re.I,
+    )
+    if search_then_play:
+        request = f"play {search_then_play[1]}"
+    match = re.fullmatch(r"play\s+(?:me\s+)?(.+?)(?:\s+on\s+you\s*tube)?", request, re.I)
+    if not match:
+        return None
+    target = match[1].strip().strip("\"“”")
+    if not target:
+        return None
+    exact = re.fullmatch(r"exact youtube title\s+(.+)", target, re.I)
+    if exact:
+        return ToolRequest("youtube.title", {"title": exact[1]})
+    rank = re.fullmatch(r"(?:(?:youtube )?(?:video|result)\s+([0-9]{1,2})|(?:the )?first (?:video|result))",
+                        target, re.I)
+    if rank:
+        return ToolRequest("youtube.result", {"index": rank[1] or "1"})
+    identifier = youtube_link_id(target)
+    if identifier:
+        return ToolRequest("youtube.play", {"id": identifier})
+    explicit = re.fullmatch(r"(?:youtube )?video id\s+(.+)", target, re.I)
+    if explicit:
+        return ToolRequest("youtube.play", {"id": explicit[1]})
+    if target.startswith(("http://", "https://")):
+        return None
+    title = re.sub(r"^(?:(?:the|a)\s+)?(?:song|video)(?:\s+(?:called|named))?\s+", "", target, flags=re.I)
+    return ToolRequest("youtube.play_title", {"query": title.rstrip().strip("\"“”") or target})
+
+
 def direct_plan(text: str) -> list[ToolRequest] | None:
     """Cover common voice phrases without invoking the model."""
     clean = strip_polite(strip_prefix(text)).rstrip(".?!")
@@ -251,6 +297,9 @@ def direct_plan(text: str) -> list[ToolRequest] | None:
     key = clean.casefold().removesuffix(".")
     if key in exact:
         return [ToolRequest(exact[key], {"index": "1"} if key == "play the first video" else {})]
+    playback = youtube_play_request(clean)
+    if playback is not None:
+        return [playback]
     match = re.fullmatch(
         r"(?:open you\s*tube[, ]+(?:and\s+)?(?:search for|find)|search you\s*tube for)\s+(.+)", clean, re.I,
     )
@@ -285,8 +334,6 @@ def direct_plan(text: str) -> list[ToolRequest] | None:
         (r"switch to (?:chrome )?tab\s+([0-9]+)", "chrome.switch_tab", "index"),
         (r"(?:search|find)\s+(?:for\s+)?(?:the\s+)?(.+?)\s+channel on youtube", "youtube.channel", "query"),
         (r"search youtube for\s+(.+)", "youtube.search", "query"),
-        (r"play exact youtube title\s+(.+)", "youtube.title", "title"),
-        (r"play (?:youtube )?(?:video|result)\s+([0-9]{1,2})", "youtube.result", "index"),
         (r"(?:set )?youtube volume (?:to )?([0-9]{1,3})\s*%?", "youtube.volume", "percent"),
         (r"set (?:windows|system|speaker) volume to\s+([0-9]{1,3})\s*(?:%|percent)?",
          "windows.set_volume", "percent"),

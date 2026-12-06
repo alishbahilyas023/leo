@@ -94,6 +94,19 @@ class ApplicationTests(unittest.TestCase):
             self.assertRaisesToolError(lambda: public_url(value))
         self.assertEqual(public_url("example.com/page"), "https://example.com/page")
 
+    def test_youtube_titles_links_and_follow_up_choices_use_separate_actions(self):
+        cases = (
+            ("Open YouTube and play the song called Shape of You", "youtube.play_title", {"query": "Shape of You"}),
+            ("Open YouTube, search for Shape of You, then play it", "youtube.play_title", {"query": "Shape of You"}),
+            ("Play Superstition", "youtube.play_title", {"query": "Superstition"}),
+            ("Play https://youtu.be/JGwWNGJdvx8?si=share", "youtube.play", {"id": "JGwWNGJdvx8"}),
+            ("Play result 2", "youtube.result", {"index": "2"}),
+        )
+        for phrase, action, arguments in cases:
+            with self.subTest(phrase=phrase):
+                self.assertEqual(self.control.plan(phrase, self.registry), [ToolRequest(action, arguments)])
+        self.client.chat.assert_not_called()
+
     def test_windows_volume_requires_confirmation_and_checks_reported_level(self):
         plan = self.control.plan("Set Windows volume to 30 percent", self.registry)
         volume = Mock()
