@@ -12,7 +12,7 @@ from core.application_control import ApplicationControl
 from core.intent_router import ToolRequest
 from core.tool_registry import Tool
 from security.permissions import ToolError
-from tools.browser_session import public_url
+from tools.browser_session import YOUTUBE_PLAY, YOUTUBE_SKIP, public_url
 from tools.workspace import Workspace
 
 
@@ -106,6 +106,65 @@ class ApplicationTests(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertEqual(self.control.plan(phrase, self.registry), [ToolRequest(action, arguments)])
         self.client.chat.assert_not_called()
+
+    def test_youtube_resume_never_clicks_already_playing_video(self):
+        chrome = self.control.chrome
+        page, video = Mock(), Mock()
+        video.evaluate.side_effect = [
+            {"ad": False, "paused": True, "ended": False, "position": 0},
+            None,
+            {"ad": False, "paused": False, "ended": False, "position": 0.2},
+            {"ad": False, "paused": False, "ended": False, "position": 0.4},
+        ]
+        with patch("tools.browser_session.monotonic", side_effect=[0, 0, 0, .2, .2, .4, .4]):
+            chrome.start_youtube_playback(page, video)
+        self.assertIn("video.play()", video.evaluate.call_args_list[1].args[0])
+        video.click.assert_not_called()
+        page.locator.assert_not_called()
+
+    def test_youtube_skips_visible_ad_then_verifies_actual_video(self):
+        chrome = self.control.chrome
+        page, video = Mock(), Mock()
+        video.evaluate.side_effect = [
+            {"ad": True, "paused": False, "ended": False, "position": 2},
+            {"ad": True, "paused": False, "ended": False, "position": 5},
+            {"ad": False, "paused": False, "ended": False, "position": .1},
+            {"ad": False, "paused": False, "ended": False, "position": .4},
+        ]
+        button = page.locator.return_value.filter.return_value.first
+        button.is_visible.side_effect = [False, True]
+        button.is_enabled.return_value = True
+        with patch("tools.browser_session.monotonic", side_effect=[0, 0, 0, 5, 5, 5.2, 5.2, 5.5, 5.5]):
+            chrome.start_youtube_playback(page, video)
+        self.assertEqual([call.args[0] for call in page.locator.call_args_list], [YOUTUBE_SKIP, YOUTUBE_SKIP])
+        button.click.assert_called_once_with(timeout=800)
+        self.assertEqual(video.evaluate.call_count, 4)
+
+    def test_youtube_does_not_claim_an_ad_is_the_requested_video(self):
+        chrome = self.control.chrome
+        page, video = Mock(), Mock()
+        video.evaluate.return_value = {"ad": True, "paused": False, "ended": False, "position": 2}
+        page.locator.return_value.filter.return_value.first.is_visible.return_value = False
+        with patch("tools.browser_session.monotonic", side_effect=[0, 0, 0, 66]):
+            error = self.assertRaisesToolError(lambda: chrome.start_youtube_playback(page, video))
+        self.assertIn("still showing an ad", str(error))
+        page.locator.return_value.filter.return_value.first.click.assert_not_called()
+
+    def test_youtube_uses_named_play_control_if_autoplay_is_blocked(self):
+        chrome = self.control.chrome
+        page, video = Mock(), Mock()
+        video.evaluate.side_effect = [
+            {"ad": False, "paused": True, "ended": False, "position": 0},
+            None,
+            {"ad": False, "paused": True, "ended": False, "position": 0},
+            None,
+            {"ad": False, "paused": False, "ended": False, "position": .2},
+            {"ad": False, "paused": False, "ended": False, "position": .4},
+        ]
+        with patch("tools.browser_session.monotonic", side_effect=[0, 0, 0, 1, 1, 1.2, 1.2, 1.4, 1.4]):
+            chrome.start_youtube_playback(page, video)
+        page.locator.assert_called_once_with(YOUTUBE_PLAY)
+        video.click.assert_not_called()
 
     def test_windows_volume_requires_confirmation_and_checks_reported_level(self):
         plan = self.control.plan("Set Windows volume to 30 percent", self.registry)

@@ -4,6 +4,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from threading import Event
+from time import monotonic
 from urllib.parse import urlencode, urljoin, urlsplit
 
 from security.permissions import ToolError
@@ -12,6 +13,21 @@ from tools.browser import VIDEO_ID, youtube_link_id
 GOOGLE = "https://www.google.com/search?"
 YOUTUBE = "https://www.youtube.com/"
 YOUTUBE_RESULTS = "ytd-video-renderer a#video-title"
+YOUTUBE_SKIP = (
+    "#movie_player :is(button.ytp-skip-ad-button, button.ytp-ad-skip-button, "
+    "button.ytp-skip-ad-button-modern, button.ytp-ad-skip-button-modern, "
+    "button[aria-label='Skip' i], button[aria-label='Skip ad' i], button[aria-label='Skip ads' i]):enabled"
+)
+YOUTUBE_PLAY = "#movie_player button.ytp-play-button[aria-label^='play' i]:enabled"
+YOUTUBE_STATE = """video => {
+    const player = video.closest('#movie_player');
+    return {
+        ad: Boolean(player?.classList.contains('ad-showing') || player?.classList.contains('ad-interrupting')),
+        paused: video.paused,
+        ended: video.ended,
+        position: video.currentTime,
+    };
+}"""
 
 
 def video_match(title: str, channel: str, query: str) -> int:
@@ -304,18 +320,77 @@ class ChromeSession:
         url = urlsplit(page.url)
         if url.hostname != "www.youtube.com" or (url.path != "/watch" and not url.path.startswith("/shorts/")):
             raise ToolError("Open a YouTube video in LEO's Chrome session first.")
-        video = page.locator("video").first
+        video = page.locator("video.html5-main-video").filter(visible=True).first
         video.wait_for(state="attached")
         if operation == "pause":
             video.evaluate("video => video.pause()")
-        elif operation == "play" and video.evaluate("video => video.paused"):
-            video.click(timeout=4_000)
+            if not video.evaluate("video => video.paused"):
+                raise ToolError("YouTube did not confirm the pause.")
+            return "YouTube playback paused."
+        elif operation == "play":
+            self.start_youtube_playback(page, video)
+            return "YouTube playback started."
         elif operation == "volume":
             video.evaluate("(video, level) => {video.volume = level; video.muted = false}", value / 100)
             if abs(video.evaluate("video => video.volume") - value / 100) > 0.01:
                 raise ToolError("Could not verify the YouTube volume.")
             return f"YouTube volume set to {value}%."
-        paused = video.evaluate("video => video.paused")
-        if paused != (operation == "pause"):
-            raise ToolError("Could not verify YouTube playback. Check the browser for a prompt.")
-        return "YouTube playback paused." if paused else "YouTube playback started."
+        raise ToolError("Unsupported YouTube playback action.")
+
+    def start_youtube_playback(self, page, video):
+        """Start playback without toggling it and verify motion after any pre-roll."""
+        started = monotonic()
+        deadline = started + 7
+        in_ad = False
+        position = None
+        next_play = next_skip = started
+        play_requested = False
+        while monotonic() < deadline:
+            self.check_cancel()
+            state = video.evaluate(YOUTUBE_STATE, timeout=1_500)
+            now = monotonic()
+            if state["ad"] != in_ad:
+                in_ad = state["ad"]
+                position = None
+                play_requested = False
+                next_play = now
+                deadline = max(deadline, started + 65 if in_ad else now + 7)
+
+            if in_ad and now >= next_skip and self.press_youtube_button(page, YOUTUBE_SKIP):
+                next_skip = now + 0.8
+                page.wait_for_timeout(200)
+                continue
+
+            if state["paused"] or state["ended"]:
+                position = None
+                if now >= next_play:
+                    if play_requested:
+                        # If autoplay was blocked, use the player's explicit Play control.
+                        self.press_youtube_button(page, YOUTUBE_PLAY)
+                    video.evaluate(
+                        "video => { if (video.paused || video.ended) void video.play().catch(() => {}); }",
+                        timeout=1_500,
+                    )
+                    play_requested = True
+                    next_play = now + 1
+            elif not in_ad:
+                if position is not None and state["position"] - position >= 0.12:
+                    return
+                if position is None or state["position"] < position:
+                    position = state["position"]
+            page.wait_for_timeout(200)
+
+        if in_ad:
+            raise ToolError("The video is open. YouTube is still showing an ad, so I couldn't confirm playback yet.")
+        raise ToolError("The video is open, but playback hasn't started. Check the YouTube window for a prompt.")
+
+    def press_youtube_button(self, page, selector: str) -> bool:
+        button = page.locator(selector).filter(visible=True).first
+        if not button.is_visible() or not button.is_enabled():
+            return False
+        try:
+            button.click(timeout=800)
+        except self.browser_error:
+            # The player can replace its controls during the ad-to-video transition.
+            return False
+        return True
