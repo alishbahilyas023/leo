@@ -6,6 +6,13 @@ The optional Baileys bridge answers text and voice notes in your **Message yours
 
 ## Desktop app
 
+The floating **LEO** badge stays above other windows. Click it to open LEO, drag it to move it, or use its right-click menu to hide it until your next sign-in. Install it once from the LEO folder to have it start with Windows.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-gui.txt
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\desktop\install-badge.ps1
+```
+
 With Ollama open, run these PowerShell commands from the project folder:
 
 ```powershell
