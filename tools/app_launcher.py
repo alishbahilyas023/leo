@@ -74,13 +74,24 @@ def open_project_folder() -> str:
 
 
 def open_chatgpt_app(_):
-    """Launch the registered OpenAI desktop app through Windows AppsFolder."""
+    return open_start_app(
+        "ChatGPT", "'ChatGPT','ChatGPT Classic'",
+        r"OpenAI\.(?:Codex|ChatGPT(?:-Desktop)?)_2p2nqsd0c76g0![\w.-]+",
+    )
+
+
+def open_claude_app(_):
+    return open_start_app("Claude", "'Claude','Claude Desktop'", r"Claude_pzs8sxrjxfjjc!Claude")
+
+
+def open_start_app(name, start_names, approved_id):
+    """Launch a registered, publisher-checked app through Windows AppsFolder."""
     if sys.platform != "win32":
-        raise ToolError("The ChatGPT Windows app can only be opened on Windows.")
+        raise ToolError(f"The {name} Windows app can only be opened on Windows.")
     windows = Path(os.environ.get("SystemRoot", r"C:\Windows"))
     powershell = windows / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
     command = (
-        "Get-StartApps | Where-Object { $_.Name -in 'ChatGPT','ChatGPT Classic' } | "
+        f"Get-StartApps | Where-Object {{ $_.Name -in {start_names} }} | "
         "Sort-Object Name | ForEach-Object AppID"
     )
     try:
@@ -90,11 +101,10 @@ def open_chatgpt_app(_):
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        raise ToolError("Windows couldn't check the installed ChatGPT app.") from exc
+        raise ToolError(f"Windows couldn't check the installed {name} app.") from exc
     app_id = next((line for entry in result.stdout.splitlines()
-                   if re.fullmatch(r"OpenAI\.(?:Codex|ChatGPT(?:-Desktop)?)_2p2nqsd0c76g0![\w.-]+",
-                                   line := entry.strip(), re.I)), None)
+                   if re.fullmatch(approved_id, line := entry.strip(), re.I)), None)
     if app_id is None:
-        raise ToolError("Windows doesn't have a registered ChatGPT desktop app. Install ChatGPT and try again.")
+        raise ToolError(f"Windows doesn't have a registered {name} desktop app. Install {name} and try again.")
     os.startfile(f"shell:AppsFolder\\{app_id}")
-    return "Requested the ChatGPT Windows app to open."
+    return f"Requested the {name} Windows app to open."

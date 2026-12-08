@@ -11,7 +11,7 @@ from core.tool_registry import Tool, build_registry
 from llm.ollama_client import OllamaError
 from security.permissions import ToolError
 from tools.browser import VIDEO_ID, claude_search, youtube_link_id
-from tools.app_launcher import open_chatgpt_app
+from tools.app_launcher import open_chatgpt_app, open_claude_app
 from tools.browser_session import ChromeSession, number
 from tools.file_manager import search_files
 from tools.office import OfficeFiles
@@ -106,6 +106,7 @@ class ApplicationControl:
         add("chatgpt.browser", (), "Open LEO's ChatGPT browser profile",
             lambda args: self.chatgpt.run(self.chatgpt.chatgpt, args, cancel), remote_ok=True)
         add("claude.search", ("query",), "Open Claude and copy this search prompt", claude_search, remote_ok=True)
+        add("claude.open", (), "Open the installed Claude Windows app", open_claude_app, remote_ok=True)
         add("paint.open", ("path",), "Open an approved image in Paint", lambda args: office.open(args, paint=True))
         def open_document(value: str, app: str = "office") -> str:
             path = office.resolve_document(value, app=app, recent=self.last_office_file)
@@ -366,9 +367,13 @@ def direct_plan(text: str) -> list[ToolRequest] | None:
         return [ToolRequest("chatgpt.open", {})]
     if re.fullmatch(r"open chat\s*gpt in (?:chrome|(?:the )?browser)", clean, re.I):
         return [ToolRequest("chatgpt.browser", {})]
-    if re.fullmatch(r"open (?:paint|word|excel|powerpoint|claude)", clean, re.I):
+    if re.fullmatch(r"open (?:my )?claude(?: desktop)?(?: app)?", clean, re.I):
+        return [ToolRequest("claude.open", {})]
+    if re.fullmatch(r"open claude in (?:chrome|(?:the )?browser)", clean, re.I):
+        return [ToolRequest("website", "claude")]
+    if re.fullmatch(r"open (?:paint|word|excel|powerpoint)", clean, re.I):
         name = clean[5:].casefold()
-        return [ToolRequest("website" if name in {"chatgpt", "claude"} else "application", name)]
+        return [ToolRequest("application", name)]
     if key in exact:
         return [ToolRequest(exact[key], {"index": "1"} if key == "play the first video" else {})]
     playback = youtube_play_request(clean)

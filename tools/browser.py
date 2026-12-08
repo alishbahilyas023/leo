@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from security.permissions import ToolError
+from tools.app_launcher import open_claude_app
 
 WEBSITES = {
     "chatgpt": "https://chatgpt.com/",
@@ -96,13 +97,15 @@ def claude_search(args: dict[str, str]) -> str:
     """Open Claude and put the explicit search prompt on the Windows clipboard."""
     if sys.platform != "win32":
         raise ToolError("Clipboard handoff to Claude is available on Windows.")
+    status = open_claude_app({})
     clipboard = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "clip.exe"
     payload = ("Search the web for " + args["query"]).encode("utf-16")
     try:
-        subprocess.run([str(clipboard)], input=payload, check=True, timeout=4)
+        subprocess.run([str(clipboard)], input=payload, check=True, timeout=4,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
     except (OSError, subprocess.SubprocessError) as exc:
         raise ToolError("Could not copy the Claude search prompt to the clipboard.") from exc
-    return _open_browser("Claude", WEBSITES["claude"]) + " Paste the search prompt and send it in Claude."
+    return status + " Paste the search prompt and send it in Claude."
 
 
 def _open_browser(name: str, url: str) -> str:

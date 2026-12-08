@@ -129,6 +129,22 @@ class OfficeAndSharingTests(unittest.TestCase):
             chrome.assert_called_once()
         self.client.chat.assert_not_called()
 
+    def test_claude_uses_the_desktop_app_and_search_copies_the_prompt(self):
+        with (
+            patch("core.application_control.open_claude_app", return_value="Claude requested.") as launch,
+            patch("tools.browser.open_claude_app", return_value="Claude requested.") as launch_search,
+            patch("tools.browser.sys.platform", "win32"),
+            patch("tools.browser.subprocess.CREATE_NO_WINDOW", 0, create=True),
+            patch("tools.browser.subprocess.run") as clipboard,
+        ):
+            self.assertEqual(self.service.text("Open Claude"), "Claude requested.")
+            launch.assert_called_once_with({})
+            self.assertIn("Paste the search prompt", self.service.text("Search for Python tutorials on Claude"))
+            launch_search.assert_called_once_with({})
+            self.assertEqual(clipboard.call_args.kwargs["input"].decode("utf-16"),
+                             "Search the web for Python tutorials")
+        self.client.chat.assert_not_called()
+
     def test_word_document_lookup_supports_partial_names_and_followups(self):
         folder = self.root / "team"
         folder.mkdir()
