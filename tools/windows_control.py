@@ -2,6 +2,7 @@
 
 import ctypes
 import os
+import re
 import sys
 from contextlib import contextmanager
 from ctypes import wintypes
@@ -56,6 +57,55 @@ def open_settings(args):
         raise ToolError("Choose Windows display, sound, WiFi, or Bluetooth settings.")
     os.startfile(SETTINGS[page])
     return f"Requested Windows {page} Settings."
+
+
+def show_word_window(filename=None, *, timeout=0.0) -> bool:
+    """Restore and raise the Word window displaying the requested document."""
+    if sys.platform != "win32":
+        return False
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.GetForegroundWindow.restype = wintypes.HWND
+    for name in ("GetWindowTextLengthW", "IsWindowVisible", "IsIconic", "SetForegroundWindow"):
+        getattr(user, name).argtypes = (wintypes.HWND,)
+    user.GetClassNameW.argtypes = user.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+    user.ShowWindowAsync.argtypes = (wintypes.HWND, ctypes.c_int)
+    user.SetWindowPos.argtypes = (wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                  ctypes.c_int, ctypes.c_int, wintypes.UINT)
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user.EnumWindows.argtypes = (callback, wintypes.LPARAM)
+    expected = {filename.name.casefold(), filename.stem.casefold()} if filename else None
+    deadline = monotonic() + timeout
+    while True:
+        matches = []
+
+        @callback
+        def find(hwnd, _):
+            class_name = ctypes.create_unicode_buffer(64)
+            user.GetClassNameW(hwnd, class_name, len(class_name))
+            if class_name.value != "OpusApp" or not user.IsWindowVisible(hwnd):
+                return True
+            caption = ctypes.create_unicode_buffer(user.GetWindowTextLengthW(hwnd) + 1)
+            user.GetWindowTextW(hwnd, caption, len(caption))
+            label = re.split(r"\s+(?:[-–—•]|\[)\s*", caption.value, maxsplit=1)[0].casefold()
+            if caption.value and (expected is None or label in expected):
+                matches.append(hwnd)
+            return True
+
+        user.EnumWindows(find, 0)
+        if matches:
+            hwnd = matches[0]
+            if user.IsIconic(hwnd):
+                user.ShowWindowAsync(hwnd, 9)  # SW_RESTORE
+                sleep(0.1)
+            user.SetForegroundWindow(hwnd)
+            if user.GetForegroundWindow() == hwnd:
+                return True
+            # Raise Word without stealing keyboard focus if Windows declines activation.
+            flags = 0x0001 | 0x0002 | 0x0010 | 0x0040  # NOSIZE | NOMOVE | NOACTIVATE | SHOWWINDOW
+            return bool(user.SetWindowPos(hwnd, None, 0, 0, 0, 0, flags) and not user.IsIconic(hwnd))
+        if monotonic() >= deadline:
+            return False
+        sleep(0.15)
 
 
 def control_window(operation: str, args):

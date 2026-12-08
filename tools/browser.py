@@ -92,12 +92,6 @@ def open_linkedin_job(identifier: str) -> str:
     return _open_browser("the LinkedIn job listing", WEBSITES["linkedin"] + f"jobs/view/{identifier}/")
 
 
-def chatgpt_search(args: dict[str, str]) -> str:
-    """Hand the requested search to ChatGPT in the user's regular browser."""
-    url = WEBSITES["chatgpt"] + "?" + urlencode({"q": args["query"], "hints": "search"})
-    return _open_browser("your ChatGPT search", url)
-
-
 def claude_search(args: dict[str, str]) -> str:
     """Open Claude and put the explicit search prompt on the Windows clipboard."""
     if sys.platform != "win32":

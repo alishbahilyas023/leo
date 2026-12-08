@@ -703,7 +703,7 @@ class LeoWindow(QMainWindow):
         if self.worker is None:
             self.playback.close()
             self.session.dual_stt.close()
-            self.session.automation.chrome.close()
+            self.session.automation.close()
             event.accept()
             return
         self.closing = True

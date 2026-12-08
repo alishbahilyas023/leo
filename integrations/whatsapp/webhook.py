@@ -53,7 +53,7 @@ class WhatsAppAssistant:
 
     def __init__(self, client: OllamaClient):
         self.assistant = Assistant(client)
-        self.automation = ApplicationControl(client)
+        self.automation = ApplicationControl(client, chatgpt_profile="chatgpt-whatsapp")
         self.transcriber = Transcriber()
         self.desktop = build_registry(())
         self.gmail = GmailCommands(client)
@@ -322,7 +322,7 @@ def main() -> int:
             Thread(target=assistant.warm, daemon=True, name="LEO model warmup").start()
             server.serve_forever()
     finally:
-        assistant.automation.chrome.close()
+        assistant.automation.close()
     return 0
 
 

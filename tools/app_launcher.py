@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 from security.permissions import PROJECT, ToolError
+from tools.windows_control import show_word_window
 
 
 def approved_applications() -> dict[str, tuple[Path, ...]]:
@@ -42,6 +43,8 @@ def open_application(name: str, path: Path | None = None) -> str:
     executable = next((path for path in paths if path.is_absolute() and path.is_file()), None)
     if executable is None:
         raise ToolError(f"{name} was not found at an approved install location.")
+    if name == "word" and path is None and show_word_window():
+        return "Brought Word forward."
     arguments = [str(executable)]
     if path is not None:
         arguments.append(str(path))
@@ -49,9 +52,13 @@ def open_application(name: str, path: Path | None = None) -> str:
     try:
         status = process.wait(timeout=0.4)
     except subprocess.TimeoutExpired:
-        return f"Requested {name} to open {path.name}." if path is not None else f"Started {name}."
+        status = 0
     if status:
         raise ToolError(f"{name} exited during launch with code {status}.")
+    if name == "word":
+        if show_word_window(path, timeout=8):
+            return f"Brought {path.name} forward in Word." if path is not None else "Brought Word forward."
+        raise ToolError("Word was launched, but LEO couldn't verify its window. Check Word for a prompt.")
     return (f"Requested {name} to open {path.name}." if path is not None
             else f"Windows accepted the launch for {name}.")
 

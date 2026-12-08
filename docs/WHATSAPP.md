@@ -60,9 +60,9 @@ LEO runs in your signed-in Windows session, reuses the WhatsApp link, and tries 
 
 ## ChatGPT, Claude, Office, and attachments
 
-- Say or type **Search for Python tutorials on ChatGPT**. LEO hands that query to ChatGPT Search in your regular browser. Results stay in the browser.
+- Say or type **Search for Python tutorials on ChatGPT**. LEO fills the message box and clicks Send in its Chrome window. Use **Open ChatGPT** to sign in to that profile if prompted. Results stay in the browser.
 - Say or type **Search for Python tutorials on Claude**. LEO opens Claude and copies the prompt to the Windows clipboard. Paste and send it in Claude. Sign in in the browser if asked.
-- Say or type **Open Microsoft Word**, **Open Excel**, **Open PowerPoint**, or **Open Paint**. To open an existing file, use its exact name, such as **Open report.docx** or **Open photo.png in Paint**.
+- Say or type **Open Microsoft Word**, **Open Excel**, **Open PowerPoint**, or **Open Paint**. Try **Open the sales report in Word** to find a unique match in your approved folders, or **Open that file** to reopen the last document in the current LEO session. If more than one file matches, LEO asks which one to open. Word is brought forward after opening.
 - For a Word document or PowerPoint deck, type `Replace "Draft title" with "Final title" in report.docx`. For Excel, use `Set Sheet1!B2 to 42 in budget.xlsx`. LEO previews edits and saves only after you enter the displayed approval code. Close a file in Office if Windows is holding it open.
 - To share a file, type `Send "report.pdf" to +923001234567 via WhatsApp` or `Send "report.pdf" to recipient@example.com via Gmail`. Review the exact file and recipient, then type **yes** or **no**. A pending file send expires after five minutes and is discarded if you make another request. Attachments are limited to 8 MiB.
 

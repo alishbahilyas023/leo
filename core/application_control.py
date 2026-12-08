@@ -10,7 +10,7 @@ from core.task_executor import execute, validate
 from core.tool_registry import Tool, build_registry
 from llm.ollama_client import OllamaError
 from security.permissions import ToolError
-from tools.browser import VIDEO_ID, chatgpt_search, claude_search, youtube_link_id
+from tools.browser import VIDEO_ID, claude_search, youtube_link_id
 from tools.browser_session import ChromeSession, number
 from tools.file_manager import search_files
 from tools.office import OfficeFiles
@@ -32,9 +32,15 @@ UNSUPPORTED = re.compile(r"^(?:delete|erase|remove|install|buy|purchase|submit|s
 
 
 class ApplicationControl:
-    def __init__(self, client):
+    def __init__(self, client, *, chatgpt_profile="chatgpt-desktop"):
         self.client = client
         self.chrome = ChromeSession()
+        self.chatgpt = ChromeSession(profile=chatgpt_profile)
+        self.last_office_file: Path | None = None
+
+    def close(self):
+        self.chrome.close()
+        self.chatgpt.close()
 
     def actions(self, roots: tuple[Path, ...], cancel: Event, *, remote: bool = False,
                 phone_control: bool = False):
@@ -93,10 +99,22 @@ class ApplicationControl:
             lambda args: workspace.open_in("notepad", args))
         add("notepad.write", ("path", "text"), "Save a new document and open in Notepad", workspace.notepad_document,
             approval="Save this new Notepad document?")
-        add("chatgpt.search", ("query",), "Open this web search in ChatGPT", chatgpt_search, remote_ok=True)
+        add("chatgpt.search", ("query",), "Submit this web search in ChatGPT",
+            lambda args: self.chatgpt.run(self.chatgpt.chatgpt, args, cancel), remote_ok=True)
+        add("chatgpt.open", (), "Open LEO's ChatGPT browser profile",
+            lambda args: self.chatgpt.run(self.chatgpt.chatgpt, args, cancel), remote_ok=True)
         add("claude.search", ("query",), "Open Claude and copy this search prompt", claude_search, remote_ok=True)
         add("paint.open", ("path",), "Open an approved image in Paint", lambda args: office.open(args, paint=True))
-        add("office.open", ("path",), "Open an approved Office document", office.open)
+        def open_document(value: str, app: str = "office") -> str:
+            path = office.resolve_document(value, app=app, recent=self.last_office_file)
+            result = office.open({"path": str(path)})
+            self.last_office_file = path
+            return result
+
+        add("office.open", ("path",), "Open an approved Office document",
+            lambda args: open_document(args["path"]))
+        add("office.find", ("name", "app"), "Open a uniquely matching Office document by name",
+            lambda args: open_document(args["name"], args["app"].casefold()))
         add("office.replace", ("path", "old", "new"), "Replace exact text in Word or PowerPoint", office.replace,
             approval="Replace every exact match in this document body or slide deck and save the file?")
         add("office.cell", ("path", "cell", "value"), "Set one Excel cell and save the file", office.set_cell,
@@ -308,11 +326,13 @@ def direct_plan(text: str) -> list[ToolRequest] | None:
     clean = re.sub(r"^open (?:my |microsoft |ms )?(word|excel|power ?point|paint|chat ?gpt|claude)$",
                    lambda match: "open " + match[1].lower().replace(" ", ""), clean, flags=re.I)
     match = re.fullmatch(
-        r"(?:search|look up|find|ask)(?: for)?\s+(.+?)\s+(?:on|in|using)\s+(?:my\s+)?(chat\s*gpt|claude)",
+        r"(?:go\s+and\s+)?(?:search|look up|find|ask)(?: for)?\s+(.+?)\s+(?:on|in|using)\s+"
+        r"(?:my\s+)?(chat\s*gpt|chatbot|claude)",
         clean, re.I,
     )
     if match:
-        return [ToolRequest(f"{match[2].casefold().replace(' ', '')}.search", {"query": match[1]})]
+        app = match[2].casefold().replace(" ", "").replace("chatbot", "chatgpt")
+        return [ToolRequest(f"{app}.search", {"query": match[1]})]
     match = re.fullmatch(
         r"(?:ask\s+(?:my\s+)?(chat\s*gpt|claude)\s+to\s+search\s+for|"
         r"search\s+(?:on\s+)?(?:my\s+)?(chat\s*gpt|claude)\s+for)\s+(.+)", clean, re.I,
@@ -330,7 +350,9 @@ def direct_plan(text: str) -> list[ToolRequest] | None:
         if office.name == "office.replace" and clean.casefold().startswith("open "):
             return [office, ToolRequest("office.open", {"path": office.argument["path"]})]
         return [office]
-    if re.fullmatch(r"open (?:paint|word|excel|powerpoint|chatgpt|claude)", clean, re.I):
+    if clean.casefold() == "open chatgpt":
+        return [ToolRequest("chatgpt.open", {})]
+    if re.fullmatch(r"open (?:paint|word|excel|powerpoint|claude)", clean, re.I):
         name = clean[5:].casefold()
         return [ToolRequest("website" if name in {"chatgpt", "claude"} else "application", name)]
     if key in exact:
@@ -398,10 +420,20 @@ def direct_plan(text: str) -> list[ToolRequest] | None:
 
 def office_request(text: str) -> ToolRequest | None:
     path = r'(?:"([^"]+\.(?:docx|pptx|xlsx))"|(.+?\.(?:docx|pptx|xlsx)))'
-    match = re.fullmatch(r'open\s+(?:file\s+)?' + path +
-                         r'(?:\s+in\s+(?:microsoft\s+)?(?:word|excel|power\s*point))?', text, re.I)
+    match = re.fullmatch(r'open\s+(?:file\s+)?' + path, text, re.I)
     if match:
         return ToolRequest("office.open", {"path": match[1] or match[2]})
+    match = re.fullmatch(r'(?:open|show(?: me)?)\s+(.+?)\s+in\s+(?:microsoft\s+)?'
+                         r'(word|excel|power\s*point)', text, re.I)
+    if match:
+        return ToolRequest("office.find", {"name": match[1].strip('"'), "app": match[2].lower().replace(" ", "")})
+    match = re.fullmatch(r'(?:open|show(?: me)?)\s+((?:that|the|last|same)\s+(?:file|document)|it)', text, re.I)
+    if match:
+        return ToolRequest("office.find", {"name": match[1], "app": "office"})
+    match = re.fullmatch(r'(?:open|show me)\s+((?:my|the)\s+.+)', text, re.I)
+    if match and re.search(r"\b(?:report|resume|résumé|cv|proposal|contract|document|letter|presentation|spreadsheet)\b",
+                           match[1], re.I):
+        return ToolRequest("office.find", {"name": match[1], "app": "office"})
     match = re.fullmatch(r'open\s+(.+?)\s+in\s+(?:microsoft\s+)?paint', text, re.I)
     if match:
         return ToolRequest("paint.open", {"path": match[1].strip('"')})

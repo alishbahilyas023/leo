@@ -130,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     except (EOFError, KeyboardInterrupt):
         print()
     finally:
-        automation.chrome.close()
+        automation.close()
     return 0
 
 

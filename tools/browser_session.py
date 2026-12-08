@@ -1,8 +1,10 @@
 """A separate, headed Playwright Chrome session for browser workflows."""
 
 import re
+import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
+from pathlib import Path
 from threading import Event
 from time import monotonic
 from urllib.parse import urlencode, urljoin, urlsplit
@@ -82,10 +84,11 @@ def number(value: str, low: int, high: int) -> int:
 class ChromeSession:
     """Keep Playwright objects on one thread across GUI, CLI, and webhook turns."""
 
-    def __init__(self):
+    def __init__(self, profile: str | None = None):
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="LEO Chrome")
         self.driver = self.browser = self.context = self.page = None
         self.cancel = Event()
+        self.profile = profile
 
     def run(self, operation, args, cancel):
         return self.worker.submit(self.perform, operation, args, cancel).result()
@@ -98,13 +101,22 @@ class ChromeSession:
         self.cancel = cancel
         self.check_cancel()
         try:
-            if self.browser is None or not self.browser.is_connected():
+            if self.context is None or (not self.profile and not self.browser.is_connected()):
                 if self.driver is None:
                     self.driver = sync_playwright().start()
-                self.browser = self.driver.chromium.launch(
-                    channel="chrome", headless=False, timeout=12_000, chromium_sandbox=True,
-                )
-                self.context = self.browser.new_context(accept_downloads=False)
+                options = dict(channel="chrome", headless=False, timeout=12_000, chromium_sandbox=True)
+                if self.profile:
+                    root = os.environ.get("LOCALAPPDATA")
+                    if not root:
+                        raise ToolError("Windows Local AppData is needed for the ChatGPT browser profile.")
+                    path = Path(root) / "LEO" / "browser" / self.profile
+                    self.context = self.driver.chromium.launch_persistent_context(
+                        str(path), accept_downloads=False, **options,
+                    )
+                    self.context.on("close", self.clear_context)
+                else:
+                    self.browser = self.driver.chromium.launch(**options)
+                    self.context = self.browser.new_context(accept_downloads=False)
                 self.context.set_default_timeout(6_000)
                 self.page = None
         except Error as exc:
@@ -114,6 +126,9 @@ class ChromeSession:
         except Error as exc:
             raise ToolError("Chrome could not complete or verify the action. Check the browser window and connection.") from exc
 
+    def clear_context(self, _):
+        self.context = self.page = None
+
     def close(self):
         if self.driver is not None:
             self.worker.submit(self.driver_cleanup).result()
@@ -122,6 +137,9 @@ class ChromeSession:
     def driver_cleanup(self):
         from playwright.sync_api import Error
         if self.driver is not None:
+            if self.profile and self.context is not None:
+                with suppress(Error):
+                    self.context.close()
             with suppress(Error):
                 self.driver.stop()
             self.driver = None
@@ -149,6 +167,37 @@ class ChromeSession:
     def open(self, _):
         self.active().bring_to_front()
         return "Chrome automation window is available."
+
+    def chatgpt(self, args):
+        """Submit a user-requested prompt through the visible ChatGPT composer once."""
+        self.page = self.context.new_page()
+        page = self.navigate("https://chatgpt.com/")
+        if urlsplit(page.url).hostname != "chatgpt.com":
+            raise ToolError("Sign in to ChatGPT in LEO's Chrome window, then try again.")
+        query = args.get("query")
+        if query is None:
+            return "Opened ChatGPT in LEO's Chrome window."
+        composer = page.locator("#prompt-textarea:visible").first
+        send = page.locator("button[data-testid='send-button']:visible").first
+        prompt = "Search the web for " + query
+        try:
+            composer.fill(prompt, timeout=10_000)
+        except self.browser_timeout as exc:
+            raise ToolError("ChatGPT's message box didn't load. Check the open window for a sign-in or verification prompt.") from exc
+        self.check_cancel()
+        try:
+            send.click(timeout=6_000)
+        except self.browser_timeout as exc:
+            raise ToolError("The search is in ChatGPT's message box, but the Send arrow wasn't available.") from exc
+        try:
+            page.wait_for_function(
+                """expected => Array.from(document.querySelectorAll('[data-message-author-role="user"]'))
+                   .some(message => message.textContent?.trim() === expected)""",
+                arg=prompt, timeout=6_000,
+            )
+        except self.browser_timeout as exc:
+            raise ToolError("Clicked ChatGPT's Send arrow. Check the open chat to confirm it started.") from exc
+        return "Submitted your search in ChatGPT. The chat is open on your laptop."
 
     def go(self, args):
         page = self.navigate(args["url"])

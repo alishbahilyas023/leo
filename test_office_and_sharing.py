@@ -89,9 +89,35 @@ class OfficeAndSharingTests(unittest.TestCase):
             self.assertEqual(self.service.text("yes"), "Gmail accepted it.")
             sender.assert_called_once()
 
-    def test_chatgpt_bypasses_qwen_and_encodes_query(self):
-        with patch("tools.browser._open_browser", return_value="Opened") as browser:
-            self.assertEqual(self.service.text("Search for Python & Excel on ChatGPT"), "Opened")
-            browser.assert_called_once_with("your ChatGPT search",
-                                            "https://chatgpt.com/?q=Python+%26+Excel&hints=search")
+    def test_chatgpt_bypasses_qwen_and_clicks_the_visible_send_arrow(self):
+        chrome = self.service.automation.chatgpt
+        page = Mock(url="https://chatgpt.com/")
+        chrome.context = Mock()
+        with (
+            patch.object(chrome, "run", side_effect=lambda operation, args, cancel: operation(args)),
+            patch.object(chrome, "navigate", return_value=page),
+        ):
+            reply = self.service.text("Search for Python & Excel on ChatGPT")
+        self.assertIn("Submitted", reply)
+        button = page.locator.return_value.first
+        button.fill.assert_called_once_with("Search the web for Python & Excel", timeout=10_000)
+        button.click.assert_called_once_with(timeout=6_000)
+        page.wait_for_function.assert_called_once()
+        self.client.chat.assert_not_called()
+
+    def test_word_document_lookup_supports_partial_names_and_followups(self):
+        folder = self.root / "team"
+        folder.mkdir()
+        file = folder / "December Sales Report.docx"
+        file.touch()
+        with patch("tools.office.open_application", return_value="Word opened it.") as launch:
+            self.assertEqual(self.service.text("Open the sales report in Word"), "Word opened it.")
+            self.assertEqual(self.service.text("Open that file"), "Word opened it.")
+            launch.assert_called_with("word", file)
+            another = self.root / "November Sales Report.docx"
+            another.touch()
+            self.assertIn("Several documents match", self.service.text("Open the sales report in Word"))
+            self.assertEqual(launch.call_count, 2)
+            self.assertEqual(self.service.text("Open December Sales Report.docx"), "Word opened it.")
+            launch.assert_called_with("word", file)
         self.client.chat.assert_not_called()

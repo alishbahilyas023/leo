@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from zipfile import BadZipFile, ZipFile
 
-from security.permissions import ToolError
+from security.permissions import ToolError, is_link_or_reparse
 from tools.app_launcher import open_application
 
 EXTENSIONS = {".docx": "word", ".xlsx": "excel", ".pptx": "powerpoint"}
@@ -35,6 +35,66 @@ class OfficeFiles:
         if not app or not path.is_file():
             raise ToolError("Choose an approved image file." if paint else "Choose a .docx, .xlsx or .pptx file.")
         return open_application(app, path)
+
+    def resolve_document(self, name, *, app="office", recent=None):
+        """Find a unique exact or contextual name inside the approved folders."""
+        extensions = {suffix for suffix, handler in EXTENSIONS.items() if app in {"office", handler}}
+        name = name.strip().strip('"“”')
+        if name.casefold() in {"it", "that file", "the file", "that document", "the document",
+                               "last document", "last file", "same file", "same document"}:
+            if recent is None or recent.suffix.lower() not in extensions:
+                raise ToolError("Tell me part of the document's name so I can find it.")
+            return self.selected({"path": str(recent)}, extensions)
+        candidate = Path(name)
+        if candidate.is_absolute() or candidate.parent != Path("."):
+            return self.selected({"path": name}, extensions)
+        if not self.workspace.roots:
+            raise ToolError("Choose a folder in LEO before looking up documents by name.")
+        wanted = document_words(candidate.stem if candidate.suffix.lower() in extensions else name)
+        if not wanted:
+            raise ToolError("Tell me a few words from the document's name.")
+        matches: dict[Path, int] = {}
+        inspected = 0
+        for root in self.workspace.roots:
+            for directory, folders, files in os.walk(root, followlinks=False):
+                inspected += len(folders) + len(files)
+                if inspected > 5000:
+                    raise ToolError("Too many files to search. Choose a narrower folder or give the full path.")
+                for folder in folders[:]:
+                    try:
+                        path = Path(directory) / folder
+                        if is_link_or_reparse(path.lstat()) or folder.startswith("."):
+                            folders.remove(folder)
+                    except OSError:
+                        folders.remove(folder)
+                for filename in files:
+                    path = Path(directory) / filename
+                    if filename.startswith("~$") or path.suffix.lower() not in extensions:
+                        continue
+                    words = document_words(path.stem)
+                    if candidate.suffix.lower() in extensions and candidate.suffix.lower() != path.suffix.lower():
+                        continue
+                    if filename.casefold() == name.casefold():
+                        score = 3
+                    elif wanted == words:
+                        score = 2
+                    elif set(wanted).issubset(words):
+                        score = 1
+                    else:
+                        continue
+                    try:
+                        approved = self.workspace.path(str(path))
+                    except (OSError, ToolError):
+                        continue
+                    matches[approved] = score
+        if not matches:
+            raise ToolError("I couldn't find a matching document in the approved folders. Give me another word from its name.")
+        winning_score = max(matches.values())
+        best = [path for path, score in matches.items() if score == winning_score]
+        if len(best) != 1:
+            names = ", ".join(str(path) for path in sorted(best)[:4])
+            raise ToolError(f"Several documents match. Which one should I open? {names}")
+        return best[0]
 
     def replace(self, args):
         old, new = args["old"], args["new"]
@@ -156,6 +216,11 @@ class OfficeFiles:
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
+
+
+def document_words(value):
+    return [word for word in re.findall(r"[^\W_]+", value.casefold())
+            if word not in {"the", "my", "a", "file", "document", "about", "called", "named"}]
 
 
 def replace_paragraph_text(root, namespace, old, new, limit):
