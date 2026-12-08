@@ -1,7 +1,9 @@
 """Launch predefined Windows applications and the project folder."""
 
 import os
+import re
 import subprocess
+import sys
 from pathlib import Path
 
 from security.permissions import PROJECT, ToolError
@@ -69,3 +71,30 @@ def open_project_folder() -> str:
         raise ToolError("The LEO project folder is unavailable.")
     os.startfile(PROJECT, "explore")
     return f"Requested Explorer to open {PROJECT}."
+
+
+def open_chatgpt_app(_):
+    """Launch the registered OpenAI desktop app through Windows AppsFolder."""
+    if sys.platform != "win32":
+        raise ToolError("The ChatGPT Windows app can only be opened on Windows.")
+    windows = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+    powershell = windows / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    command = (
+        "Get-StartApps | Where-Object { $_.Name -in 'ChatGPT','ChatGPT Classic' } | "
+        "Sort-Object Name | ForEach-Object AppID"
+    )
+    try:
+        result = subprocess.run(
+            [str(powershell), "-NoProfile", "-NonInteractive", "-Command", command],
+            capture_output=True, text=True, check=True, timeout=8,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ToolError("Windows couldn't check the installed ChatGPT app.") from exc
+    app_id = next((line for entry in result.stdout.splitlines()
+                   if re.fullmatch(r"OpenAI\.(?:Codex|ChatGPT(?:-Desktop)?)_2p2nqsd0c76g0![\w.-]+",
+                                   line := entry.strip(), re.I)), None)
+    if app_id is None:
+        raise ToolError("Windows doesn't have a registered ChatGPT desktop app. Install ChatGPT and try again.")
+    os.startfile(f"shell:AppsFolder\\{app_id}")
+    return "Requested the ChatGPT Windows app to open."

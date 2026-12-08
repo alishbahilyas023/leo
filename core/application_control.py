@@ -11,6 +11,7 @@ from core.tool_registry import Tool, build_registry
 from llm.ollama_client import OllamaError
 from security.permissions import ToolError
 from tools.browser import VIDEO_ID, claude_search, youtube_link_id
+from tools.app_launcher import open_chatgpt_app
 from tools.browser_session import ChromeSession, number
 from tools.file_manager import search_files
 from tools.office import OfficeFiles
@@ -101,7 +102,8 @@ class ApplicationControl:
             approval="Save this new Notepad document?")
         add("chatgpt.search", ("query",), "Submit this web search in ChatGPT",
             lambda args: self.chatgpt.run(self.chatgpt.chatgpt, args, cancel), remote_ok=True)
-        add("chatgpt.open", (), "Open LEO's ChatGPT browser profile",
+        add("chatgpt.open", (), "Open the installed ChatGPT Windows app", open_chatgpt_app, remote_ok=True)
+        add("chatgpt.browser", (), "Open LEO's ChatGPT browser profile",
             lambda args: self.chatgpt.run(self.chatgpt.chatgpt, args, cancel), remote_ok=True)
         add("claude.search", ("query",), "Open Claude and copy this search prompt", claude_search, remote_ok=True)
         add("paint.open", ("path",), "Open an approved image in Paint", lambda args: office.open(args, paint=True))
@@ -360,6 +362,10 @@ def direct_plan(text: str) -> list[ToolRequest] | None:
         return [office]
     if clean.casefold() == "open chatgpt":
         return [ToolRequest("chatgpt.open", {})]
+    if re.fullmatch(r"open (?:my )?chat\s*gpt (?:desktop )?app", clean, re.I):
+        return [ToolRequest("chatgpt.open", {})]
+    if re.fullmatch(r"open chat\s*gpt in (?:chrome|(?:the )?browser)", clean, re.I):
+        return [ToolRequest("chatgpt.browser", {})]
     if re.fullmatch(r"open (?:paint|word|excel|powerpoint|claude)", clean, re.I):
         name = clean[5:].casefold()
         return [ToolRequest("website" if name in {"chatgpt", "claude"} else "application", name)]

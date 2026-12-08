@@ -60,7 +60,7 @@ LEO runs in your signed-in Windows session, reuses the WhatsApp link, and tries 
 
 ## ChatGPT, Claude, Office, and attachments
 
-- Say or type **Search for Python tutorials on ChatGPT**. LEO fills the message box and clicks Send in its Chrome window. Use **Open ChatGPT** to sign in to that profile if prompted. Results stay in the browser.
+- Say or type **Open ChatGPT** to launch the installed Windows app. **Search for Python tutorials on ChatGPT** fills the message box and clicks Send in LEO's Chrome window. Use **Open ChatGPT in Chrome** to sign in to that browser profile if prompted.
 - Say or type **Search for Python tutorials on Claude**. LEO opens Claude and copies the prompt to the Windows clipboard. Paste and send it in Claude. Sign in in the browser if asked.
 - Say or type **Open Microsoft Word**, **Open Excel**, **Open PowerPoint**, or **Open Paint**. Try **Open the sales report in Word** to find a unique match in your approved folders, or **Open that file** to reopen the last document in the current LEO session. If more than one file matches, LEO asks which one to open. Word is brought forward after opening.
 - For a Word document or PowerPoint deck, type `Replace "Draft title" with "Final title" in report.docx`. For Excel, use `Set Sheet1!B2 to 42 in budget.xlsx`. LEO previews edits and saves only after you enter the displayed approval code. Close a file in Office if Windows is holding it open.

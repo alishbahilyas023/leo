@@ -115,6 +115,18 @@ class OfficeAndSharingTests(unittest.TestCase):
         page.wait_for_function.assert_called_once()
         self.client.chat.assert_not_called()
 
+    def test_open_chatgpt_uses_native_app_and_chrome_is_explicit(self):
+        with (
+            patch("core.application_control.open_chatgpt_app", return_value="Windows app requested.") as native,
+            patch.object(self.service.automation.chatgpt, "run", return_value="Chrome requested.") as chrome,
+        ):
+            self.assertEqual(self.service.text("Open ChatGPT"), "Windows app requested.")
+            native.assert_called_once_with({})
+            chrome.assert_not_called()
+            self.assertEqual(self.service.text("Open ChatGPT in Chrome"), "Chrome requested.")
+            chrome.assert_called_once()
+        self.client.chat.assert_not_called()
+
     def test_word_document_lookup_supports_partial_names_and_followups(self):
         folder = self.root / "team"
         folder.mkdir()
