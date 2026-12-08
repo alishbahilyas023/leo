@@ -112,6 +112,8 @@ class OfficeAndSharingTests(unittest.TestCase):
         button = page.locator.return_value.first
         button.fill.assert_called_once_with("Search the web for Python & Excel", timeout=10_000)
         button.click.assert_called_once_with(timeout=6_000)
+        self.assertIn("mobile-composer-prompt", page.locator.call_args_list[0].args[0])
+        self.assertIn("Send message", page.locator.call_args_list[1].args[0])
         page.wait_for_function.assert_called_once()
         self.client.chat.assert_not_called()
 

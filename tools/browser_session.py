@@ -177,8 +177,13 @@ class ChromeSession:
         query = args.get("query")
         if query is None:
             return "Opened ChatGPT in LEO's Chrome window."
-        composer = page.locator("#prompt-textarea:visible").first
-        send = page.locator("button[data-testid='send-button']:visible").first
+        composer = page.locator(
+            "#prompt-textarea:visible, textarea#mobile-composer-prompt:visible, textarea[name='prompt']:visible"
+        ).first
+        send = page.locator(
+            "button[data-testid='send-button']:visible, "
+            "button[type='submit'][aria-label='Send message' i]:visible"
+        ).first
         prompt = "Search the web for " + query
         try:
             composer.fill(prompt, timeout=10_000)
@@ -191,8 +196,13 @@ class ChromeSession:
             raise ToolError("The search is in ChatGPT's message box, but the Send arrow wasn't available.") from exc
         try:
             page.wait_for_function(
-                """expected => Array.from(document.querySelectorAll('[data-message-author-role="user"]'))
-                   .some(message => message.textContent?.trim() === expected)""",
+                r"""expected => {
+                   const normalize = text => text?.replace(/\s+/g, ' ').trim();
+                   const boxes = '#prompt-textarea, textarea#mobile-composer-prompt, textarea[name="prompt"]';
+                   return Array.from(document.querySelectorAll('[data-message-author-role="user"], '
+                       + 'main p, main div[dir="auto"]')).some(message =>
+                       !message.closest(boxes) && normalize(message.textContent) === normalize(expected));
+                }""",
                 arg=prompt, timeout=6_000,
             )
         except self.browser_timeout as exc:
