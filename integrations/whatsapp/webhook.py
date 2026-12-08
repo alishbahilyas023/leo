@@ -1,6 +1,7 @@
 """Private loopback webhook joining Baileys to LEO's local chat and voice stack."""
 
 import hmac
+import base64
 import json
 import os
 import re
@@ -22,8 +23,11 @@ from integrations.github.client import handle_github
 from integrations.gmail.commands import GmailCommands
 from integrations.http import IntegrationError
 from integrations.whatsapp.audio import MAX_VOICE_BYTES, decode_note, synthesize_note
+from integrations.whatsapp.file_delivery import SEND_REQUEST, PendingFile, prepare_file, send_gmail_file
 from llm.ollama_client import OllamaClient, OllamaError
 from security.permissions import ToolError
+from tools.workspace import Workspace
+from tools.office import OfficeFiles
 from voice.microphone import VoiceError
 from voice.speech_to_text import Transcriber
 
@@ -38,9 +42,9 @@ DESKTOP_HELP = (
     "available storage, system health or running apps. Say Open YouTube and play TITLE to search and play, "
     "Search LinkedIn jobs for ROLE, or Open LinkedIn job ID. "
     "Try Search YouTube for TITLE and then Play the first video in LEO's Chrome session. "
-    "Type /github or /gmail for account commands."
-    " Window controls and approved workspace actions are also available. "
-    "For sensitive actions, review the preview and type the approval code."
+    "Type /github or /gmail for account commands. "
+    "Search for TOPIC on ChatGPT or Claude, open an approved Office file, or send FILE to NUMBER via WhatsApp. "
+    "For sensitive actions, follow the approval instructions in the preview."
 )
 
 
@@ -55,6 +59,7 @@ class WhatsAppAssistant:
         self.gmail = GmailCommands(client)
         self.mail_confirmation: tuple[str, str, float] | None = None
         self.desktop_confirmation = None
+        self.pending_file: PendingFile | None = None
         self.roots = self.load_roots()
 
     def warm(self) -> None:
@@ -77,11 +82,32 @@ class WhatsAppAssistant:
                 roots.append(folder)
         return tuple(dict.fromkeys(roots))
 
-    def text(self, question: str) -> str:
+    def text(self, question: str) -> str | dict[str, str]:
         return self.reply(question)
 
-    def reply(self, question: str, *, voice: bool = False) -> str:
+    def reply(self, question: str, *, voice: bool = False) -> str | dict[str, str]:
         try:
+            command_text = strip_polite(strip_prefix(question)).strip()
+            send = SEND_REQUEST.fullmatch(command_text)
+            answer = command_text.lower().rstrip(".!")
+            if send:
+                self.pending_file = None
+                self.pending_file = prepare_file(Workspace(self.roots), send)
+                return self.pending_file.preview()
+            if answer in {"yes", "no"} and self.pending_file:
+                pending = self.pending_file
+                if answer == "yes" and voice:
+                    return "Please type yes to confirm sending the file, or no to cancel."
+                self.pending_file = None
+                if answer == "no":
+                    return "File send canceled."
+                if monotonic() >= pending.expires:
+                    return "That file approval expired. Send the original request again."
+                if pending.channel == "gmail":
+                    return send_gmail_file(pending)
+                return {"recipient": pending.recipient[1:], "filename": pending.filename,
+                        "data": base64.b64encode(pending.data).decode("ascii")}
+            self.pending_file = None
             github = re.fullmatch(
                 r"(?:show(?: me)?|list|check|get)\s+(?:the\s+)?(?:latest\s+|open\s+)?"
                 r"(commits|issues|pull requests)\s+(?:for|in|on|of)\s+(?:the\s+)?(?:github\s+)?"
@@ -134,6 +160,10 @@ class WhatsAppAssistant:
                 tools = [validate(request, registry) for request in plan]
                 if any(tool.confirmation for tool in tools):
                     self.desktop_confirmation = None
+                    extensions = {"office.replace": {".docx", ".pptx"}, "office.cell": {".xlsx"}}
+                    for request in plan:
+                        if request.name in extensions:
+                            OfficeFiles(Workspace(self.roots)).selected(request.argument, extensions[request.name])
                     preview = "\n".join(
                         f"{tool.description}\n{json.dumps(request.argument, ensure_ascii=False)}"
                         for request, tool in zip(plan, tools)
@@ -148,6 +178,8 @@ class WhatsAppAssistant:
                 return self.automation.run(plan, registry, lambda _: False, cancel)
         except (ToolError, IntegrationError) as exc:
             return str(exc)
+        except OSError:
+            return "LEO could not read the requested file or open the application."
 
         guidance = (
             "Answer conversationally. This chat model cannot take actions on the laptop. "
@@ -192,6 +224,8 @@ class WhatsAppAssistant:
         if not text:
             raise VoiceError("LEO could not hear an English question in that note.")
         answer = self.reply(text, voice=True)
+        if not isinstance(answer, str):
+            raise VoiceError("Type yes to approve a file send.")
         return synthesize_note(answer)
 
 
@@ -243,9 +277,9 @@ def make_server(token: str, assistant: WhatsAppAssistant) -> HTTPServer:
                     if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > MAX_PROMPT_LENGTH:
                         self.error(400, "Send a text question of 1–4000 characters.")
                         return
-                    self.respond(200, "application/json", json.dumps(
-                        {"reply": assistant.text(prompt.strip())}, ensure_ascii=True,
-                    ).encode("utf-8"))
+                    reply = assistant.text(prompt.strip())
+                    response = {"reply": reply} if isinstance(reply, str) else {"fileDelivery": reply}
+                    self.respond(200, "application/json", json.dumps(response, ensure_ascii=True).encode("utf-8"))
             except OllamaError:
                 self.error(503, "Local Qwen is unavailable. Check that Ollama is running.")
             except VoiceError as exc:

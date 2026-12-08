@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
 import { BridgeMessageError } from "./messages.mjs";
+import { decodeFileDelivery } from "./send-file.mjs";
 
 export async function startWebhook(python, project, onExit) {
     const token = randomBytes(32).toString("hex");
@@ -74,7 +75,8 @@ export async function startWebhook(python, project, onExit) {
                 if (audio.subarray(0, 4).toString("ascii") !== "OggS") throw new Error("Invalid audio reply.");
                 return audio;
             }
-            const { reply } = await response.json();
+            const { reply, fileDelivery } = await response.json();
+            if (fileDelivery !== undefined) return decodeFileDelivery(fileDelivery);
             if (typeof reply !== "string" || !reply.trim()) throw new Error("Invalid text reply.");
             return reply;
         },

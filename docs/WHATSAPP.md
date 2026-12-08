@@ -58,6 +58,16 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\integrations\whatsapp\
 
 LEO runs in your signed-in Windows session, reuses the WhatsApp link, and tries again if the bridge exits. Keep the laptop awake and online for phone requests. To allow file tools from WhatsApp, rerun the installer with `-WorkspaceFolder "C:\full\path\to\your\folder"`. Choose only the folder you want to expose to phone commands. For actions requiring confirmation, type `/preview` after a voice request, then type the displayed `/approve` command. `/cancel` discards the pending plan. The startup log is in `%LOCALAPPDATA%\LEO\whatsapp\startup.log`. Disable automatic launch in Task Scheduler under **LEO WhatsApp**.
 
+## ChatGPT, Claude, Office, and attachments
+
+- Say or type **Search for Python tutorials on ChatGPT**. LEO hands that query to ChatGPT Search in your regular browser. Results stay in the browser.
+- Say or type **Search for Python tutorials on Claude**. LEO opens Claude and copies the prompt to the Windows clipboard. Paste and send it in Claude. Sign in in the browser if asked.
+- Say or type **Open Microsoft Word**, **Open Excel**, **Open PowerPoint**, or **Open Paint**. To open an existing file, use its exact name, such as **Open report.docx** or **Open photo.png in Paint**.
+- For a Word document or PowerPoint deck, type `Replace "Draft title" with "Final title" in report.docx`. For Excel, use `Set Sheet1!B2 to 42 in budget.xlsx`. LEO previews edits and saves only after you enter the displayed approval code. Close a file in Office if Windows is holding it open.
+- To share a file, type `Send "report.pdf" to +923001234567 via WhatsApp` or `Send "report.pdf" to recipient@example.com via Gmail`. Review the exact file and recipient, then type **yes** or **no**. A pending file send expires after five minutes and is discarded if you make another request. Attachments are limited to 8 MiB.
+
+File tools only use folders you selected with the startup installer's `-WorkspaceFolder` option. Office editing requires `pip install -r requirements-office.txt` in the project virtual environment. Gmail attachments require the existing `gmail-send` account setup under [Integration setup](INSTALLATION.md#integration-setup).
+
 ## Where the data goes
 
 Baileys connects to WhatsApp as the linked device. It sends each accepted message to LEO over a private, authenticated HTTP webhook on `127.0.0.1` with a different token and ephemeral port on each launch. Qwen, Whisper, and Windows voice synthesis run locally. Your messages and replies travel through WhatsApp. The bridge keeps recent conversation context in memory, and audio conversion uses memory. Voice-note replies use mono Ogg Opus with WhatsApp's push-to-talk flag.

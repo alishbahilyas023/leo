@@ -13,6 +13,7 @@ import { beginWhatsAppActivity } from "./activity.mjs";
 import { openJournal } from "./journal.mjs";
 import { startWebhook } from "./local-api.mjs";
 import { askPhone } from "./pairing.mjs";
+import { deliverWhatsAppFile } from "./send-file.mjs";
 import { collectVoice, messageHandler, userJid, voiceMediaHost } from "./messages.mjs";
 
 const project = fileURLToPath(new URL("../../", import.meta.url));
@@ -107,10 +108,17 @@ async function main() {
                 if (!ready || stopped || !(ownJids(current).has(input.jid) || aliases.has(input.jid))) {
                     throw new Error("The self chat is no longer connected.");
                 }
+                const socket = current;
+                if (input.kind === "text" && typeof answer !== "string") {
+                    answer = await deliverWhatsAppFile(socket, answer, () => ready && !stopped && current === socket);
+                    if (!ready || stopped || current !== socket) {
+                        throw new Error("The self chat disconnected after handling the attachment.");
+                    }
+                }
                 const content = input.kind === "voice"
                     ? { audio: answer, mimetype: "audio/ogg; codecs=opus", ptt: true }
                     : { text: answer, linkPreview: null };
-                await current.sendMessage(input.jid, content, { messageId });
+                await socket.sendMessage(input.jid, content, { messageId });
             },
             report,
             progress: kind => console.log(`LEO accepted a self-chat ${kind === "voice" ? "voice note" : "text message"}.`),

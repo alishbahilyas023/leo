@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { generateWAMessageFromContent, proto } from "@whiskeysockets/baileys";
 import { openJournal } from "./journal.mjs";
 import { normalizePhone } from "./pairing.mjs";
+import { decodeFileDelivery, deliverWhatsAppFile } from "./send-file.mjs";
 import { classify, collectVoice, MAX_VOICE_BYTES, messageHandler, userJid, voiceMediaHost } from "./messages.mjs";
 
 const now = 1_800_000_000;
@@ -141,4 +142,25 @@ test("audio input is bounded and the downloader accepts only WhatsApp media orig
     await assert.rejects(collectVoice([Buffer.alloc(MAX_VOICE_BYTES + 1)]), /exceeds/);
     await assert.rejects(collectVoice([Buffer.from("invalid")]), /Ogg/);
     assert.equal((await collectVoice([Buffer.from("OggS0")])).length, 5);
+});
+
+test("attachment delivery checks the exact WhatsApp number and sends once", async () => {
+    const delivery = decodeFileDelivery({
+        recipient: "923001234567", filename: "report.pdf", data: Buffer.from("sample").toString("base64"),
+    });
+    const calls = [];
+    const socket = {
+        onWhatsApp: async () => [{ jid: "923001234567@s.whatsapp.net", exists: true }],
+        sendMessage: async (target, payload) => {
+            calls.push([target, payload.fileName, String(payload.document)]);
+            return { key: { id: "receipt" } };
+        },
+    };
+    assert.match(await deliverWhatsAppFile(socket, delivery, () => true), /Submitted/);
+    assert.deepEqual(calls, [["923001234567@s.whatsapp.net", "report.pdf", "sample"]]);
+    assert.match(await deliverWhatsAppFile(socket, delivery, () => false), /disconnected/);
+    socket.onWhatsApp = async () => [{ jid: "321@lid", exists: true }];
+    assert.match(await deliverWhatsAppFile(socket, delivery, () => true), /not sent/);
+    assert.equal(calls.length, 1);
+    assert.throws(() => decodeFileDelivery({ ...delivery, data: "--invalid--" }), /attachment/);
 });

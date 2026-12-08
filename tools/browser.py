@@ -11,6 +11,8 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from security.permissions import ToolError
 
 WEBSITES = {
+    "chatgpt": "https://chatgpt.com/",
+    "claude": "https://claude.ai/new",
     "github": "https://github.com/",
     "linkedin": "https://www.linkedin.com/",
     "youtube": "https://www.youtube.com/",
@@ -88,6 +90,25 @@ def open_linkedin_job(identifier: str) -> str:
     if not re.fullmatch(r"[0-9]{1,20}", identifier):
         raise ToolError("Enter the numeric LinkedIn job ID.")
     return _open_browser("the LinkedIn job listing", WEBSITES["linkedin"] + f"jobs/view/{identifier}/")
+
+
+def chatgpt_search(args: dict[str, str]) -> str:
+    """Hand the requested search to ChatGPT in the user's regular browser."""
+    url = WEBSITES["chatgpt"] + "?" + urlencode({"q": args["query"], "hints": "search"})
+    return _open_browser("your ChatGPT search", url)
+
+
+def claude_search(args: dict[str, str]) -> str:
+    """Open Claude and put the explicit search prompt on the Windows clipboard."""
+    if sys.platform != "win32":
+        raise ToolError("Clipboard handoff to Claude is available on Windows.")
+    clipboard = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "clip.exe"
+    payload = ("Search the web for " + args["query"]).encode("utf-16")
+    try:
+        subprocess.run([str(clipboard)], input=payload, check=True, timeout=4)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ToolError("Could not copy the Claude search prompt to the clipboard.") from exc
+    return _open_browser("Claude", WEBSITES["claude"]) + " Paste the search prompt and send it in Claude."
 
 
 def _open_browser(name: str, url: str) -> str:

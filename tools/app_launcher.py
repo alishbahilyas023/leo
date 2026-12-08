@@ -14,7 +14,18 @@ def approved_applications() -> dict[str, tuple[Path, ...]]:
         ("LOCALAPPDATA", ("Programs", "Microsoft VS Code", "Code.exe")),
         ("ProgramFiles", ("Microsoft VS Code", "Code.exe")),
     )
+    office = {
+        name: tuple(
+            Path(os.environ[key]) / "Microsoft Office" / folder / executable
+            for key in ("ProgramFiles", "ProgramFiles(x86)") if os.environ.get(key)
+            for folder in ("root/Office16", "Office16")
+        )
+        for name, executable in {"word": "WINWORD.EXE", "excel": "EXCEL.EXE",
+                                 "powerpoint": "POWERPNT.EXE"}.items()
+    }
     return {
+        **office,
+        "paint": (system / "System32" / "mspaint.exe",),
         "notepad": (system / "System32" / "notepad.exe",),
         "file explorer": (system / "explorer.exe",),
         "vs code": tuple(
@@ -23,7 +34,7 @@ def approved_applications() -> dict[str, tuple[Path, ...]]:
     }
 
 
-def open_application(name: str) -> str:
+def open_application(name: str, path: Path | None = None) -> str:
     """Start an approved executable and check for an immediate launch error."""
     paths = approved_applications().get(name)
     if paths is None:
@@ -31,14 +42,18 @@ def open_application(name: str) -> str:
     executable = next((path for path in paths if path.is_absolute() and path.is_file()), None)
     if executable is None:
         raise ToolError(f"{name} was not found at an approved install location.")
-    process = subprocess.Popen([str(executable)], cwd=executable.parent)
+    arguments = [str(executable)]
+    if path is not None:
+        arguments.append(str(path))
+    process = subprocess.Popen(arguments, cwd=executable.parent)
     try:
         status = process.wait(timeout=0.4)
     except subprocess.TimeoutExpired:
-        return f"Started {name}."
+        return f"Requested {name} to open {path.name}." if path is not None else f"Started {name}."
     if status:
         raise ToolError(f"{name} exited during launch with code {status}.")
-    return f"Windows accepted the launch for {name}."
+    return (f"Requested {name} to open {path.name}." if path is not None
+            else f"Windows accepted the launch for {name}.")
 
 
 def open_project_folder() -> str:

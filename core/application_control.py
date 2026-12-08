@@ -10,9 +10,10 @@ from core.task_executor import execute, validate
 from core.tool_registry import Tool, build_registry
 from llm.ollama_client import OllamaError
 from security.permissions import ToolError
-from tools.browser import VIDEO_ID, youtube_link_id
+from tools.browser import VIDEO_ID, chatgpt_search, claude_search, youtube_link_id
 from tools.browser_session import ChromeSession, number
 from tools.file_manager import search_files
+from tools.office import OfficeFiles
 from tools.workspace import Workspace, python_version
 from tools.windows_control import control_window, open_settings, system_volume
 
@@ -20,7 +21,7 @@ LEGACY_REMOTE = {
     "help", "application", "website", "project_folder", "system_info",
     "youtube_video", "linkedin_jobs", "linkedin_job",
 }
-LOCAL_APPS = {"notepad", "file explorer", "vs code"}
+LOCAL_APPS = {"notepad", "file explorer", "vs code", "paint", "word", "excel", "powerpoint"}
 ACTION_LANGUAGE = re.compile(
     r"\b(?:open|launch|start|bring up|show|display|navigate|go to|search|find|look up|play|pause|resume|volume|close|switch|"
     r"minimize|maximize|focus|create|write|save|read|edit|rename|copy|move|organize|run|click|delete|"
@@ -38,6 +39,7 @@ class ApplicationControl:
     def actions(self, roots: tuple[Path, ...], cancel: Event, *, remote: bool = False,
                 phone_control: bool = False):
         workspace = Workspace(roots)
+        office = OfficeFiles(workspace)
         registry = build_registry(roots)
 
         def add(name, params, description, handler, *, approval=None, remote_ok=False):
@@ -91,6 +93,14 @@ class ApplicationControl:
             lambda args: workspace.open_in("notepad", args))
         add("notepad.write", ("path", "text"), "Save a new document and open in Notepad", workspace.notepad_document,
             approval="Save this new Notepad document?")
+        add("chatgpt.search", ("query",), "Open this web search in ChatGPT", chatgpt_search, remote_ok=True)
+        add("claude.search", ("query",), "Open Claude and copy this search prompt", claude_search, remote_ok=True)
+        add("paint.open", ("path",), "Open an approved image in Paint", lambda args: office.open(args, paint=True))
+        add("office.open", ("path",), "Open an approved Office document", office.open)
+        add("office.replace", ("path", "old", "new"), "Replace exact text in Word or PowerPoint", office.replace,
+            approval="Replace every exact match in this document body or slide deck and save the file?")
+        add("office.cell", ("path", "cell", "value"), "Set one Excel cell and save the file", office.set_cell,
+            approval="Change this Excel cell and save the workbook?")
         add("windows.settings", ("page",), "Open display, sound, WiFi or Bluetooth Settings", open_settings)
         add("windows.volume", (), "Read Windows speaker volume", lambda _: system_volume())
         add("windows.set_volume", ("percent",), "Set Windows speaker volume percent",
@@ -295,6 +305,34 @@ def direct_plan(text: str) -> list[ToolRequest] | None:
         "resume the video": "youtube.resume", "resume video": "youtube.resume",
     }
     key = clean.casefold().removesuffix(".")
+    clean = re.sub(r"^open (?:my |microsoft |ms )?(word|excel|power ?point|paint|chat ?gpt|claude)$",
+                   lambda match: "open " + match[1].lower().replace(" ", ""), clean, flags=re.I)
+    match = re.fullmatch(
+        r"(?:search|look up|find|ask)(?: for)?\s+(.+?)\s+(?:on|in|using)\s+(?:my\s+)?(chat\s*gpt|claude)",
+        clean, re.I,
+    )
+    if match:
+        return [ToolRequest(f"{match[2].casefold().replace(' ', '')}.search", {"query": match[1]})]
+    match = re.fullmatch(
+        r"(?:ask\s+(?:my\s+)?(chat\s*gpt|claude)\s+to\s+search\s+for|"
+        r"search\s+(?:on\s+)?(?:my\s+)?(chat\s*gpt|claude)\s+for)\s+(.+)", clean, re.I,
+    )
+    if match:
+        app = (match[1] or match[2]).casefold().replace(" ", "")
+        return [ToolRequest(f"{app}.search", {"query": match[3]})]
+    match = re.fullmatch(
+        r"open\s+(?:my\s+)?(chat\s*gpt|claude)[, ]+(?:and\s+)?(?:search|look up|find)(?:\s+for)?\s+(.+)", clean, re.I,
+    )
+    if match:
+        return [ToolRequest(f"{match[1].casefold().replace(' ', '')}.search", {"query": match[2]})]
+    office = office_request(clean)
+    if office:
+        if office.name == "office.replace" and clean.casefold().startswith("open "):
+            return [office, ToolRequest("office.open", {"path": office.argument["path"]})]
+        return [office]
+    if re.fullmatch(r"open (?:paint|word|excel|powerpoint|chatgpt|claude)", clean, re.I):
+        name = clean[5:].casefold()
+        return [ToolRequest("website" if name in {"chatgpt", "claude"} else "application", name)]
     if key in exact:
         return [ToolRequest(exact[key], {"index": "1"} if key == "play the first video" else {})]
     playback = youtube_play_request(clean)
@@ -355,4 +393,29 @@ def direct_plan(text: str) -> list[ToolRequest] | None:
     match = re.fullmatch(r"find\s+(?:my\s+)?(.+?)\s+in\s+(.+)", clean, re.I)
     if match:
         return [ToolRequest("explorer.search", {"filename": match[1], "folder": match[2]})]
+    return None
+
+
+def office_request(text: str) -> ToolRequest | None:
+    path = r'(?:"([^"]+\.(?:docx|pptx|xlsx))"|(.+?\.(?:docx|pptx|xlsx)))'
+    match = re.fullmatch(r'open\s+(?:file\s+)?' + path +
+                         r'(?:\s+in\s+(?:microsoft\s+)?(?:word|excel|power\s*point))?', text, re.I)
+    if match:
+        return ToolRequest("office.open", {"path": match[1] or match[2]})
+    match = re.fullmatch(r'open\s+(.+?)\s+in\s+(?:microsoft\s+)?paint', text, re.I)
+    if match:
+        return ToolRequest("paint.open", {"path": match[1].strip('"')})
+    match = re.fullmatch(r'replace\s+["“]([^"”]+)["”]\s+with\s+["“]([^"”]+)["”]\s+in\s+' + path,
+                         text, re.I)
+    if match:
+        return ToolRequest("office.replace", {"path": match[3] or match[4], "old": match[1], "new": match[2]})
+    match = re.fullmatch(r'(?:edit|open)\s+' + path +
+                         r'(?:\s*[:,]\s*|\s+and\s+)(?:replace|change)\s+["“]([^"”]+)["”]'
+                         r'\s+(?:with|to)\s+["“]([^"”]+)["”]', text, re.I)
+    if match:
+        return ToolRequest("office.replace", {"path": match[1] or match[2], "old": match[3], "new": match[4]})
+    match = re.fullmatch(r'set\s+(?:cell\s+)?(.+?![A-Za-z]{1,3}[1-9][0-9]*)\s+to\s+(.+?)\s+in\s+' + path, text, re.I)
+    if match:
+        return ToolRequest("office.cell", {"path": match[3] or match[4], "cell": match[1].strip('"'),
+                                           "value": match[2].strip('"')})
     return None
