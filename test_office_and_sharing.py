@@ -121,3 +121,20 @@ class OfficeAndSharingTests(unittest.TestCase):
             self.assertEqual(self.service.text("Open December Sales Report.docx"), "Word opened it.")
             launch.assert_called_with("word", file)
         self.client.chat.assert_not_called()
+
+    def test_default_document_folders_allow_open_but_not_edit_or_share(self):
+        self.service.roots = ()
+        folder = self.root / "fyp documentation"
+        folder.mkdir()
+        file = folder / "Driving care last.docx"
+        file.touch()
+        with (
+            patch("tools.office.default_document_roots", return_value=(self.root,)),
+            patch("tools.office.open_application", return_value="Word opened it.") as launch,
+        ):
+            self.assertEqual(self.service.text("Open the file Driving Care in Word"), "Word opened it.")
+            self.assertEqual(self.service.text("Open that file"), "Word opened it.")
+            launch.assert_called_with("word", file)
+            self.assertIn("Select a folder", self.service.text(f'Replace "old" with "new" in "{file}"'))
+            self.assertIn("Select a folder", self.service.text(f'Send "{file}" to +923001234567 via WhatsApp'))
+        self.assertIsNone(self.service.pending_file)

@@ -66,7 +66,7 @@ LEO runs in your signed-in Windows session, reuses the WhatsApp link, and tries 
 - For a Word document or PowerPoint deck, type `Replace "Draft title" with "Final title" in report.docx`. For Excel, use `Set Sheet1!B2 to 42 in budget.xlsx`. LEO previews edits and saves only after you enter the displayed approval code. Close a file in Office if Windows is holding it open.
 - To share a file, type `Send "report.pdf" to +923001234567 via WhatsApp` or `Send "report.pdf" to recipient@example.com via Gmail`. Review the exact file and recipient, then type **yes** or **no**. A pending file send expires after five minutes and is discarded if you make another request. Attachments are limited to 8 MiB.
 
-File tools only use folders you selected with the startup installer's `-WorkspaceFolder` option. Office editing requires `pip install -r requirements-office.txt` in the project virtual environment. Gmail attachments require the existing `gmail-send` account setup under [Integration setup](INSTALLATION.md#integration-setup).
+When no folders are selected, Office opening commands search Downloads, Documents, Desktop, and standard OneDrive Documents and Desktop locations. Editing and sharing still require folders selected with the startup installer's `-WorkspaceFolder` option. Office editing requires `pip install -r requirements-office.txt` in the project virtual environment. Gmail attachments require the existing `gmail-send` account setup under [Integration setup](INSTALLATION.md#integration-setup).
 
 ## Where the data goes
 

@@ -4,13 +4,15 @@ import os
 import posixpath
 import re
 from io import BytesIO
+from functools import cached_property
 from itertools import islice
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from zipfile import BadZipFile, ZipFile
 
-from security.permissions import ToolError, is_link_or_reparse
+from security.permissions import PROJECT, ToolError, is_link_or_reparse
 from tools.app_launcher import open_application
+from tools.workspace import Workspace
 
 EXTENSIONS = {".docx": "word", ".xlsx": "excel", ".pptx": "powerpoint"}
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".ico"}
@@ -22,14 +24,41 @@ XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 MAX_FILE = 16 * 1024 * 1024
 MAX_PACKAGE = 64 * 1024 * 1024
 MAX_REPLACEMENTS = 500
+SKIP_LOOKUP_FOLDERS = {"node_modules", "__pycache__", "site-packages"}
+
+
+def default_document_roots() -> tuple[Path, ...]:
+    """Look in normal personal file locations when no folders were configured."""
+    home = Path.home()
+    locations = [home / folder for folder in ("Downloads", "Documents", "Desktop")]
+    one_drive = [home / "OneDrive"]
+    one_drive.extend(Path(path) for key in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial")
+                     if (path := os.environ.get(key)))
+    if PROJECT.parent.name.casefold() == "desktop" and PROJECT.parent.parent.name.casefold() == "onedrive":
+        one_drive.append(PROJECT.parent.parent)
+    for root in one_drive:
+        locations.extend(root / folder for folder in ("Documents", "Desktop"))
+    roots = []
+    for location in locations:
+        try:
+            if location.is_dir() and not is_link_or_reparse(location.lstat()):
+                roots.append(location.resolve(strict=True))
+        except OSError:
+            continue
+    return tuple(dict.fromkeys(roots))
 
 
 class OfficeFiles:
     def __init__(self, workspace):
         self.workspace = workspace
 
+    @cached_property
+    def open_workspace(self):
+        return self.workspace if self.workspace.roots else Workspace(default_document_roots())
+
     def open(self, args, *, paint=False):
-        path = self.workspace.path(args["path"])
+        workspace = self.workspace if paint else self.open_workspace
+        path = workspace.path(args["path"])
         extension = path.suffix.lower()
         app = "paint" if paint and extension in IMAGE_EXTENSIONS else EXTENSIONS.get(extension) if not paint else None
         if not app or not path.is_file():
@@ -37,33 +66,35 @@ class OfficeFiles:
         return open_application(app, path)
 
     def resolve_document(self, name, *, app="office", recent=None):
-        """Find a unique exact or contextual name inside the approved folders."""
+        """Find a unique exact or contextual name in the document opening scope."""
+        workspace = self.open_workspace
         extensions = {suffix for suffix, handler in EXTENSIONS.items() if app in {"office", handler}}
         name = name.strip().strip('"“”')
         if name.casefold() in {"it", "that file", "the file", "that document", "the document",
                                "last document", "last file", "same file", "same document"}:
             if recent is None or recent.suffix.lower() not in extensions:
                 raise ToolError("Tell me part of the document's name so I can find it.")
-            return self.selected({"path": str(recent)}, extensions)
+            return self.validate_open_path(workspace.path(str(recent)), extensions)
         candidate = Path(name)
         if candidate.is_absolute() or candidate.parent != Path("."):
-            return self.selected({"path": name}, extensions)
-        if not self.workspace.roots:
-            raise ToolError("Choose a folder in LEO before looking up documents by name.")
+            return self.validate_open_path(workspace.path(name), extensions)
+        if not workspace.roots:
+            raise ToolError("I couldn't find the usual document folders on this laptop.")
         wanted = document_words(candidate.stem if candidate.suffix.lower() in extensions else name)
         if not wanted:
             raise ToolError("Tell me a few words from the document's name.")
         matches: dict[Path, int] = {}
         inspected = 0
-        for root in self.workspace.roots:
+        for root in workspace.roots:
             for directory, folders, files in os.walk(root, followlinks=False):
                 inspected += len(folders) + len(files)
-                if inspected > 5000:
+                if inspected > 12000:
                     raise ToolError("Too many files to search. Choose a narrower folder or give the full path.")
                 for folder in folders[:]:
                     try:
                         path = Path(directory) / folder
-                        if is_link_or_reparse(path.lstat()) or folder.startswith("."):
+                        if (folder.startswith(".") or folder.casefold() in SKIP_LOOKUP_FOLDERS
+                                or is_link_or_reparse(path.lstat())):
                             folders.remove(folder)
                     except OSError:
                         folders.remove(folder)
@@ -83,18 +114,24 @@ class OfficeFiles:
                     else:
                         continue
                     try:
-                        approved = self.workspace.path(str(path))
+                        approved = workspace.path(str(path))
                     except (OSError, ToolError):
                         continue
                     matches[approved] = score
         if not matches:
-            raise ToolError("I couldn't find a matching document in the approved folders. Give me another word from its name.")
+            raise ToolError("I couldn't find a matching document in the folders I searched. Give me another word from its name.")
         winning_score = max(matches.values())
         best = [path for path, score in matches.items() if score == winning_score]
         if len(best) != 1:
             names = ", ".join(str(path) for path in sorted(best)[:4])
             raise ToolError(f"Several documents match. Which one should I open? {names}")
         return best[0]
+
+    @staticmethod
+    def validate_open_path(path, extensions):
+        if not path.is_file() or path.suffix.lower() not in extensions:
+            raise ToolError("That file doesn't match the requested Office app.")
+        return path
 
     def replace(self, args):
         old, new = args["old"], args["new"]
