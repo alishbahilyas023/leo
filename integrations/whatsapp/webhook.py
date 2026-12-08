@@ -193,6 +193,8 @@ class WhatsAppAssistant:
 
         guidance = (
             "Answer conversationally. This chat model cannot take actions on the laptop. "
+            "Never ask users to share passwords, passkeys, one-time codes, or credentials. "
+            "For sign-in help, tell users to enter their credentials only in the app's own sign-in screen. "
             "Never claim you performed an action. If asked to control the laptop, "
             "tell the user to send /desktop for supported commands."
         )

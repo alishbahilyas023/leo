@@ -223,6 +223,11 @@ class ChromeSession:
             return "There is no pending ChatGPT search. Send the full search request again."
         return self.chatgpt({"query": pending[0]})
 
+    def prepare_chatgpt_sign_in(self, args):
+        self.chatgpt({})
+        self.pending_chatgpt = (args["query"], monotonic() + 600)
+        return "Sign in in LEO's Chrome window, then say Resume ChatGPT search within ten minutes."
+
     def go(self, args):
         page = self.navigate(args["url"])
         return f"Chrome loaded {urlsplit(page.url).hostname}."

@@ -107,6 +107,8 @@ class ApplicationControl:
             lambda args: self.chatgpt.run(self.chatgpt.chatgpt, args, cancel), remote_ok=True)
         add("chatgpt.resume", (), "Retry the ChatGPT search held before submission",
             lambda args: self.chatgpt.run(self.chatgpt.resume_chatgpt, args, cancel), remote_ok=True)
+        add("chatgpt.sign_in_search", ("query",), "Open ChatGPT sign-in with a saved search",
+            lambda args: self.chatgpt.run(self.chatgpt.prepare_chatgpt_sign_in, args, cancel), remote_ok=True)
         add("claude.search", ("query",), "Open Claude and copy this search prompt", claude_search, remote_ok=True)
         add("claude.open", (), "Open the installed Claude Windows app", open_claude_app, remote_ok=True)
         add("paint.open", ("path",), "Open an approved image in Paint", lambda args: office.open(args, paint=True))
@@ -141,6 +143,10 @@ class ApplicationControl:
 
     def plan(self, text: str, registry: dict[str, Tool]) -> list[ToolRequest] | str | None:
         """Use exact commands first, then ask the local model for a bounded plan."""
+        command = strip_polite(strip_prefix(text))
+        sign_in = sign_in_plan(command)
+        if sign_in is not None:
+            return sign_in
         fixed = direct_plan(text)
         if fixed is not None:
             if len(fixed) == 1 and fixed[0].name == "office.save_copy":
@@ -158,7 +164,6 @@ class ApplicationControl:
                 return [exact]
             if isinstance(exact.argument, str) and exact.argument.endswith((".exe", ".bat", ".cmd", ".ps1")):
                 raise ToolError("That executable is outside the approved list.")
-        command = strip_polite(strip_prefix(text))
         if UNSUPPORTED.match(command):
             return "That desktop action is unavailable. Enter /desktop for supported actions."
         if not ACTION_LANGUAGE.match(command):
@@ -262,6 +267,24 @@ def strip_polite(text: str) -> str:
 
 def strip_prefix(text: str) -> str:
     return re.sub(r"^\s*(?:hey\s+)?leo[,!:\s]+", "", text.strip(), flags=re.I)
+
+
+def sign_in_plan(text: str) -> list[ToolRequest] | str | None:
+    request = re.match(r"^(?:help me\s+)?(?:first\s+)?(?:sign|log)\s*(?:in(?:to)?|on)\b", text, re.I)
+    if not request:
+        return None
+    parts = re.split(r"\s+(?:and then|and|then)\s+", text[request.end():], maxsplit=1, flags=re.I)
+    target, follow_up = parts[0], parts[1] if len(parts) == 2 else ""
+    app = re.search(r"\b(claude|chat\s*gpt)\b", target, re.I)
+    if app is None:
+        return "Sign in directly in the app or website on your laptop. Keep passwords and verification codes in the app."
+    name = app[1].casefold().replace(" ", "")
+    search = re.fullmatch(r"(?:search|look up|find)(?:\s+for)?\s+(.+)", follow_up.strip().rstrip(".!?"), re.I)
+    sensitive = re.search(r"\b(?:password|passcode|passkey|otp|verification code)\b", text, re.I)
+    if search and not sensitive:
+        action = "claude.search" if name == "claude" else "chatgpt.sign_in_search"
+        return [ToolRequest(action, {"query": search[1]})]
+    return [ToolRequest("claude.open" if name == "claude" else "chatgpt.browser", {})]
 
 
 def grounded(user_input: str, key: str, value: str) -> bool:

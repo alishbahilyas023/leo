@@ -27,6 +27,21 @@ class OfficeAndSharingTests(unittest.TestCase):
                 archive.writestr(name, data)
         return path
 
+    def test_sign_in_routes_to_the_app_and_preserves_safe_search(self):
+        with (
+            patch("core.application_control.open_claude_app", return_value="Claude requested.") as launch,
+            patch("core.application_control.claude_search", return_value="Prompt copied.") as search,
+        ):
+            self.assertEqual(self.service.text("Sign in to my account in Claude"), "Claude requested.")
+            launch.assert_called_once_with({})
+            self.assertEqual(self.service.text("Log into my Claude account and search for Python"),
+                             "Prompt copied.")
+            search.assert_called_once_with({"query": "Python"})
+            self.assertEqual(self.service.text("Sign in to Claude with my password and search for Python"),
+                             "Claude requested.")
+            search.assert_called_once()
+        self.client.chat.assert_not_called()
+
     def approve(self, prompt):
         preview = self.service.text(prompt)
         self.assertIn("/approve ", preview)
