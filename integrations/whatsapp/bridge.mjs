@@ -110,7 +110,9 @@ async function main() {
                 }
                 const socket = current;
                 if (input.kind === "text" && typeof answer !== "string") {
-                    answer = await deliverWhatsAppFile(socket, answer, () => ready && !stopped && current === socket);
+                    answer = await deliverWhatsAppFile(
+                        socket, answer, () => ready && !stopped && current === socket, input.jid,
+                    );
                     if (!ready || stopped || current !== socket) {
                         throw new Error("The self chat disconnected after handling the attachment.");
                     }

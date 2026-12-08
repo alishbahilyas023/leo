@@ -162,5 +162,8 @@ test("attachment delivery checks the exact WhatsApp number and sends once", asyn
     socket.onWhatsApp = async () => [{ jid: "321@lid", exists: true }];
     assert.match(await deliverWhatsAppFile(socket, delivery, () => true), /not sent/);
     assert.equal(calls.length, 1);
+    const selfDelivery = { ...delivery, recipient: "self" };
+    assert.match(await deliverWhatsAppFile(socket, selfDelivery, () => true, "321@lid"), /Attached/);
+    assert.equal(calls.at(-1)[0], "321@lid");
     assert.throws(() => decodeFileDelivery({ ...delivery, data: "--invalid--" }), /attachment/);
 });

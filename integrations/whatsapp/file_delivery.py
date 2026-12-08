@@ -10,10 +10,13 @@ from time import monotonic
 from integrations.gmail.client import access_token, gmail, mailbox, send_identity
 from integrations.http import IntegrationError
 from security.permissions import ToolError
+from tools.office import OfficeFiles
 
 MAX_ATTACHMENT = 8 * 1024 * 1024
 SEND_REQUEST = re.compile(r"send\s+(?:the file\s+|file\s+)?(.+?)\s+to\s+(.+?)\s+(?:via|on|using)\s+(whatsapp|gmail)[.!?]?",
                           re.I | re.S)
+SELF_SEND = re.compile(r"send\s+(?:me\s+(?:(?:the\s+)?(?:edited\s+)?file\s+)?(.+?)|"
+                       r"(.+?)\s+to\s+me)\s+(?:on|via|using)\s+wha?ts\s*app[.!?]?", re.I)
 
 
 @dataclass(frozen=True)
@@ -27,7 +30,10 @@ class PendingFile:
     def preview(self) -> str:
         detail = (f" Email subject: File: {self.filename}. Message: Please find the requested file attached."
                   if self.channel == "gmail" else "")
-        return (f"Send {self.filename} ({len(self.data):,} bytes) to {self.recipient} through {self.channel}? "
+        destination = "your WhatsApp Message yourself chat" if self.recipient == "self" else (
+            f"{self.recipient} through {self.channel}"
+        )
+        return (f"Send {self.filename} ({len(self.data):,} bytes) to {destination}? "
                 f"{detail} Type yes within five minutes to send this exact copy, or no to cancel.")
 
 
@@ -43,6 +49,15 @@ def prepare_file(workspace, match):
             raise ToolError("Give the recipient's exact Gmail or other email address.")
         recipient = mailbox(recipient)
     path = workspace.path(name.strip().strip('"“”'))
+    return stage_file(path, channel, recipient)
+
+
+def prepare_self_file(workspace, name):
+    path = OfficeFiles(workspace).resolve_document(name)
+    return stage_file(path, "WhatsApp", "self")
+
+
+def stage_file(path, channel, recipient):
     if not path.is_file():
         raise ToolError("Choose one file inside an approved folder.")
     with path.open("rb") as handle:

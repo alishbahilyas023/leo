@@ -32,6 +32,16 @@ class OfficeAndSharingTests(unittest.TestCase):
         self.assertIn("/approve ", preview)
         return preview.partition("/approve ")[2].split()[0]
 
+    def test_send_me_finds_document_and_requires_approval_for_own_chat(self):
+        (self.root / "new care.docx").write_bytes(b"edited copy")
+        self.service.roots = ()
+        with patch("tools.office.default_document_roots", return_value=(self.root,)):
+            preview = self.service.text("Send me edited file new care on whtsapp")
+        self.assertIn("new care.docx", preview)
+        self.assertIn("Message yourself", preview)
+        self.assertEqual(self.service.text("yes")["recipient"], "self")
+        self.assertIsNone(self.service.pending_file)
+
     @unittest.skipUnless(importlib.util.find_spec("lxml"), "Install requirements-office.txt")
     def test_approved_word_and_powerpoint_replacements_preserve_other_parts(self):
         for name, entry, namespace in (("report.docx", "word/document.xml", W), ("slides.pptx", "ppt/slides/slide1.xml", A)):

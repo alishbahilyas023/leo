@@ -23,7 +23,9 @@ from integrations.github.client import handle_github
 from integrations.gmail.commands import GmailCommands
 from integrations.http import IntegrationError
 from integrations.whatsapp.audio import MAX_VOICE_BYTES, decode_note, synthesize_note
-from integrations.whatsapp.file_delivery import SEND_REQUEST, PendingFile, prepare_file, send_gmail_file
+from integrations.whatsapp.file_delivery import (
+    SELF_SEND, SEND_REQUEST, PendingFile, prepare_file, prepare_self_file, send_gmail_file,
+)
 from llm.ollama_client import OllamaClient, OllamaError
 from security.permissions import ToolError
 from tools.workspace import Workspace
@@ -89,7 +91,12 @@ class WhatsAppAssistant:
         try:
             command_text = strip_polite(strip_prefix(question)).strip()
             send = SEND_REQUEST.fullmatch(command_text)
+            self_send = SELF_SEND.fullmatch(command_text)
             answer = command_text.lower().rstrip(".!")
+            if self_send:
+                self.pending_file = None
+                self.pending_file = prepare_self_file(Workspace(self.roots), self_send[1] or self_send[2])
+                return self.pending_file.preview()
             if send:
                 self.pending_file = None
                 self.pending_file = prepare_file(Workspace(self.roots), send)
@@ -105,7 +112,8 @@ class WhatsAppAssistant:
                     return "That file approval expired. Send the original request again."
                 if pending.channel == "gmail":
                     return send_gmail_file(pending)
-                return {"recipient": pending.recipient[1:], "filename": pending.filename,
+                recipient = "self" if pending.recipient == "self" else pending.recipient[1:]
+                return {"recipient": recipient, "filename": pending.filename,
                         "data": base64.b64encode(pending.data).decode("ascii")}
             self.pending_file = None
             github = re.fullmatch(
