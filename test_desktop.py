@@ -19,9 +19,28 @@ from tools.app_launcher import open_application
 from tools.browser import open_website
 from tools.file_manager import search_files
 from tools.system_info import system_info
+from tools.windows_control import window_covers_center
 
 
 class DesktopTests(unittest.TestCase):
+    def test_word_visibility_checks_the_window_at_its_on_screen_center(self):
+        user = Mock()
+        user.IsIconic.return_value = False
+
+        def bounds(_, pointer):
+            pointer._obj.left, pointer._obj.top = 10, 20
+            pointer._obj.right, pointer._obj.bottom = 110, 120
+            return True
+
+        user.GetWindowRect.side_effect = bounds
+        user.WindowFromPoint.return_value = 21
+        user.GetAncestor.return_value = 12  # Another app covers the Word window.
+        self.assertFalse(window_covers_center(user, 11))
+        center = user.WindowFromPoint.call_args.args[0]
+        self.assertEqual((center.x, center.y), (60, 70))
+        user.GetAncestor.return_value = 11
+        self.assertTrue(window_covers_center(user, 11))
+
     def test_routes_spoken_commands_and_preserves_chat(self):
         self.assertEqual(route("LEO, open Visual Studio Code."), ToolRequest("application", "vs code"))
         self.assertEqual(route("Hey LEO, open LinkedIn"), ToolRequest("website", "linkedin"))

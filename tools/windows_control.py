@@ -71,6 +71,12 @@ def show_word_window(filename=None, *, timeout=0.0) -> bool:
     user.ShowWindowAsync.argtypes = (wintypes.HWND, ctypes.c_int)
     user.SetWindowPos.argtypes = (wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
                                   ctypes.c_int, ctypes.c_int, wintypes.UINT)
+    user.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
+    user.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+    user.WindowFromPoint.argtypes = (wintypes.POINT,)
+    user.WindowFromPoint.restype = wintypes.HWND
+    user.GetAncestor.argtypes = (wintypes.HWND, wintypes.UINT)
+    user.GetAncestor.restype = wintypes.HWND
     callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     user.EnumWindows.argtypes = (callback, wintypes.LPARAM)
     expected = {filename.name.casefold(), filename.stem.casefold()} if filename else None
@@ -98,14 +104,29 @@ def show_word_window(filename=None, *, timeout=0.0) -> bool:
                 user.ShowWindowAsync(hwnd, 9)  # SW_RESTORE
                 sleep(0.1)
             user.SetForegroundWindow(hwnd)
-            if user.GetForegroundWindow() == hwnd:
+            if window_covers_center(user, hwnd):
                 return True
-            # Raise Word without stealing keyboard focus if Windows declines activation.
+            # Promote and demote once to leave Word above ordinary windows without pinning it.
             flags = 0x0001 | 0x0002 | 0x0010 | 0x0040  # NOSIZE | NOMOVE | NOACTIVATE | SHOWWINDOW
-            return bool(user.SetWindowPos(hwnd, None, 0, 0, 0, 0, flags) and not user.IsIconic(hwnd))
+            was_topmost = user.GetWindowLongW(hwnd, -20) & 0x00000008  # GWL_EXSTYLE, WS_EX_TOPMOST
+            if not user.SetWindowPos(hwnd, -1, 0, 0, 0, 0, flags):  # HWND_TOPMOST
+                return False
+            if not was_topmost:
+                user.SetWindowPos(hwnd, -2, 0, 0, 0, 0, flags)  # HWND_NOTOPMOST
+            return window_covers_center(user, hwnd)
         if monotonic() >= deadline:
             return False
         sleep(0.15)
+
+
+def window_covers_center(user, hwnd) -> bool:
+    """Check the visible window at Word's center, rather than trusting a launch result."""
+    bounds = wintypes.RECT()
+    if user.IsIconic(hwnd) or not user.GetWindowRect(hwnd, ctypes.byref(bounds)):
+        return False
+    center = wintypes.POINT((bounds.left + bounds.right) // 2, (bounds.top + bounds.bottom) // 2)
+    hit = user.WindowFromPoint(center)
+    return bool(hit and user.GetAncestor(hit, 2) == hwnd)  # GA_ROOT
 
 
 def control_window(operation: str, args):
