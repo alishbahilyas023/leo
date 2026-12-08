@@ -89,6 +89,7 @@ class ChromeSession:
         self.driver = self.browser = self.context = self.page = None
         self.cancel = Event()
         self.profile = profile
+        self.pending_chatgpt = None
 
     def run(self, operation, args, cancel):
         return self.worker.submit(self.perform, operation, args, cancel).result()
@@ -170,13 +171,15 @@ class ChromeSession:
 
     def chatgpt(self, args):
         """Submit a user-requested prompt through the visible ChatGPT composer once."""
+        query = args.get("query")
+        if query is not None:
+            self.pending_chatgpt = None
         self.page = self.context.new_page()
         page = self.navigate("https://chatgpt.com/")
-        if urlsplit(page.url).hostname != "chatgpt.com":
-            raise ToolError("Sign in to ChatGPT in LEO's Chrome window, then try again.")
-        query = args.get("query")
         if query is None:
             return "Opened ChatGPT in LEO's Chrome window."
+        if urlsplit(page.url).hostname != "chatgpt.com":
+            return self.defer_chatgpt(query)
         composer = page.locator(
             "#prompt-textarea:visible, textarea#mobile-composer-prompt:visible, textarea[name='prompt']:visible"
         ).first
@@ -187,8 +190,8 @@ class ChromeSession:
         prompt = "Search the web for " + query
         try:
             composer.fill(prompt, timeout=10_000)
-        except self.browser_timeout as exc:
-            raise ToolError("ChatGPT's message box didn't load. Check the open window for a sign-in or verification prompt.") from exc
+        except self.browser_timeout:
+            return self.defer_chatgpt(query)
         self.check_cancel()
         try:
             send.click(timeout=6_000)
@@ -208,6 +211,17 @@ class ChromeSession:
         except self.browser_timeout as exc:
             raise ToolError("Clicked ChatGPT's Send arrow. Check the open chat to confirm it started.") from exc
         return "Submitted your search in ChatGPT. The chat is open on your laptop."
+
+    def defer_chatgpt(self, query):
+        self.pending_chatgpt = (query, monotonic() + 600)
+        return ("The ChatGPT message box isn't ready. Check LEO's Chrome window for a sign-in or verification prompt. "
+                "Then say Resume ChatGPT search within ten minutes.")
+
+    def resume_chatgpt(self, _):
+        pending, self.pending_chatgpt = self.pending_chatgpt, None
+        if pending is None or monotonic() >= pending[1]:
+            return "There is no pending ChatGPT search. Send the full search request again."
+        return self.chatgpt({"query": pending[0]})
 
     def go(self, args):
         page = self.navigate(args["url"])

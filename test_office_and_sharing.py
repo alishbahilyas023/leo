@@ -117,6 +117,21 @@ class OfficeAndSharingTests(unittest.TestCase):
         page.wait_for_function.assert_called_once()
         self.client.chat.assert_not_called()
 
+    def test_chatgpt_search_can_resume_after_sign_in_without_duplicate_send(self):
+        chrome = self.service.automation.chatgpt
+        blocked = Mock(url="https://auth.openai.com/log-in")
+        ready = Mock(url="https://chatgpt.com/")
+        chrome.context = Mock()
+        with (
+            patch.object(chrome, "run", side_effect=lambda operation, args, cancel: operation(args)),
+            patch.object(chrome, "navigate", side_effect=[blocked, ready]),
+        ):
+            self.assertIn("Resume ChatGPT search", self.service.text("Search for Python on ChatGPT"))
+            blocked.locator.assert_not_called()
+            self.assertIn("Submitted", self.service.text("Resume ChatGPT search"))
+            ready.locator.return_value.first.click.assert_called_once()
+            self.assertIn("no pending", self.service.text("Resume ChatGPT search"))
+
     def test_open_chatgpt_uses_native_app_and_chrome_is_explicit(self):
         with (
             patch("core.application_control.open_chatgpt_app", return_value="Windows app requested.") as native,

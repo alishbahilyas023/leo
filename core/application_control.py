@@ -105,6 +105,8 @@ class ApplicationControl:
         add("chatgpt.open", (), "Open the installed ChatGPT Windows app", open_chatgpt_app, remote_ok=True)
         add("chatgpt.browser", (), "Open LEO's ChatGPT browser profile",
             lambda args: self.chatgpt.run(self.chatgpt.chatgpt, args, cancel), remote_ok=True)
+        add("chatgpt.resume", (), "Retry the ChatGPT search held before submission",
+            lambda args: self.chatgpt.run(self.chatgpt.resume_chatgpt, args, cancel), remote_ok=True)
         add("claude.search", ("query",), "Open Claude and copy this search prompt", claude_search, remote_ok=True)
         add("claude.open", (), "Open the installed Claude Windows app", open_claude_app, remote_ok=True)
         add("paint.open", ("path",), "Open an approved image in Paint", lambda args: office.open(args, paint=True))
@@ -363,6 +365,8 @@ def direct_plan(text: str) -> list[ToolRequest] | None:
         return [office]
     if clean.casefold() == "open chatgpt":
         return [ToolRequest("chatgpt.open", {})]
+    if re.fullmatch(r"(?:resume|retry|continue) (?:the )?chat\s*gpt search", clean, re.I):
+        return [ToolRequest("chatgpt.resume", {})]
     if re.fullmatch(r"open (?:my )?chat\s*gpt (?:desktop )?app", clean, re.I):
         return [ToolRequest("chatgpt.open", {})]
     if re.fullmatch(r"open chat\s*gpt in (?:chrome|(?:the )?browser)", clean, re.I):
