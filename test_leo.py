@@ -57,6 +57,18 @@ class OllamaTests(unittest.TestCase):
         self.assertEqual(data["model"], DEFAULT_MODEL)
         self.assertIs(data["stream"], False)
 
+    def test_preload_and_chat_use_the_same_context_and_keep_alive(self):
+        client = OllamaClient(DEFAULT_MODEL, keep_alive="15m")
+        self.response.read.return_value = b'{"done":true,"done_reason":"load"}'
+        client.warm()
+        preload = json.loads(self.connection.request.call_args.args[2])
+        self.assertEqual(preload["messages"], [])
+        self.response.read.return_value = b'{"done":true,"message":{"content":" Hello "}}'
+        self.assertEqual(client.chat([{"role": "user", "content": "Hi"}]), "Hello")
+        chat = json.loads(self.connection.request.call_args.args[2])
+        self.assertEqual(preload["options"]["num_ctx"], chat["options"]["num_ctx"])
+        self.assertEqual((preload["keep_alive"], chat["keep_alive"]), ("15m", "15m"))
+
     def test_invalid_answers(self):
         for payload in (b"invalid JSON", b"[]", b'{"message":{"content":" "}}'):
             with self.subTest(payload=payload):

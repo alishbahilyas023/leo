@@ -1,6 +1,7 @@
 """Offline, multilingual speech recognition with faster-whisper."""
 
 from pathlib import Path
+from threading import Lock
 from typing import TYPE_CHECKING
 
 from voice.microphone import SAMPLE_RATE, VoiceError
@@ -23,6 +24,7 @@ class Transcriber:
 
     def __init__(self) -> None:
         self._models = {}
+        self._load_lock = Lock()
 
     def load(self, language: str | None):
         """Load a CPU INT8 model once for the requested language."""
@@ -33,11 +35,12 @@ class Transcriber:
         try:
             from faster_whisper import WhisperModel
 
-            if directory not in self._models:
-                self._models[directory] = WhisperModel(
-                    str(directory), device="cpu", compute_type="int8", cpu_threads=2
-                )
-            return self._models[directory]
+            with self._load_lock:
+                if directory not in self._models:
+                    self._models[directory] = WhisperModel(
+                        str(directory), device="cpu", compute_type="int8", cpu_threads=2
+                    )
+                return self._models[directory]
         except Exception as exc:
             raise VoiceError(f"Could not load the local speech model. {exc}") from exc
 

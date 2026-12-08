@@ -25,7 +25,7 @@ class OllamaError(Exception):
 class OllamaClient:
     """Check model availability and generate chat replies on loopback."""
 
-    def __init__(self, model: str) -> None:
+    def __init__(self, model: str, *, keep_alive: str = "1m") -> None:
         if not re.fullmatch(
             r"[a-z0-9][a-z0-9_.-]*(?:/[a-z0-9][a-z0-9_.-]*)?:[a-z0-9][a-z0-9_.-]*",
             model,
@@ -34,6 +34,7 @@ class OllamaClient:
         if not re.fullmatch(r"qwen[0-9][a-z0-9_.-]*", model.split(":", 1)[0].split("/")[-1]):
             raise OllamaError("LEO supports local Qwen models only.")
         self.model = model
+        self.keep_alive = keep_alive
 
     def _request(self, path: str, timeout: int, body: dict | None = None) -> dict:
         connection = http.client.HTTPConnection(OLLAMA_HOST, OLLAMA_PORT, timeout=timeout)
@@ -98,13 +99,20 @@ class OllamaClient:
             return
         raise OllamaError(f"Model {self.model} is missing. Run ollama pull {self.model}.")
 
+    def warm(self) -> None:
+        """Ask Ollama to load the usual chat context without generating a reply."""
+        self._request("/api/chat", 45, {
+            "model": self.model, "messages": [], "stream": False, "keep_alive": self.keep_alive,
+            "options": {"num_ctx": CONTEXT_TOKENS},
+        })
+
     def chat(self, messages: list[dict[str, str]], *, schema: dict | None = None) -> str:
         """Generate one non-streaming reply for the supplied conversation."""
         body = {
             "model": self.model,
             "messages": messages,
             "stream": False,
-            "keep_alive": "1m",
+            "keep_alive": self.keep_alive,
             "options": {"num_ctx": CONTEXT_TOKENS, "num_predict": OUTPUT_TOKENS},
         }
         if schema is not None:

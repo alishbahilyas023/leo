@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Event, Thread
 from time import monotonic, sleep
+from contextlib import suppress
 
 from config import DEFAULT_MODEL
 from core.application_control import ApplicationControl, strip_polite, strip_prefix
@@ -55,6 +56,13 @@ class WhatsAppAssistant:
         self.mail_confirmation: tuple[str, str, float] | None = None
         self.desktop_confirmation = None
         self.roots = self.load_roots()
+
+    def warm(self) -> None:
+        """Preload models without blocking startup or requiring a voice model."""
+        with suppress(OllamaError):
+            self.assistant.client.warm()
+        with suppress(VoiceError):
+            self.transcriber.load("en")
 
     @staticmethod
     def load_roots() -> tuple[Path, ...]:
@@ -267,7 +275,7 @@ def main() -> int:
         print("Start the webhook through the LEO WhatsApp bridge.", file=sys.stderr)
         return 1
     try:
-        client = OllamaClient(DEFAULT_MODEL)
+        client = OllamaClient(DEFAULT_MODEL, keep_alive="15m")
         client.check_model()
     except OllamaError:
         print("Start Ollama and check that qwen2.5:1.5b is installed.", file=sys.stderr)
@@ -277,6 +285,7 @@ def main() -> int:
         with make_server(token, assistant) as server:
             Thread(target=watch_parent, args=(server,), daemon=True).start()
             print(json.dumps({"port": server.server_port}), flush=True)
+            Thread(target=assistant.warm, daemon=True, name="LEO model warmup").start()
             server.serve_forever()
     finally:
         assistant.automation.chrome.close()

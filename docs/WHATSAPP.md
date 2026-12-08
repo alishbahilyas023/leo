@@ -48,6 +48,8 @@ Account commands require the existing GitHub and Gmail setup in [Installation](I
 
 ## Start automatically on Windows sign-in
 
+The background bridge preloads Qwen and the optional English Whisper model. WhatsApp keeps Qwen loaded for up to 15 minutes after a model request. The first reply after a long idle period can take longer. Voice notes also need to download, transcribe, synthesize, and upload.
+
 After pairing, run this once from the LEO folder:
 
 ```powershell
