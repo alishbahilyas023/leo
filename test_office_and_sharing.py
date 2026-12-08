@@ -138,3 +138,18 @@ class OfficeAndSharingTests(unittest.TestCase):
             self.assertIn("Select a folder", self.service.text(f'Replace "old" with "new" in "{file}"'))
             self.assertIn("Select a folder", self.service.text(f'Send "{file}" to +923001234567 via WhatsApp'))
         self.assertIsNone(self.service.pending_file)
+
+    def test_save_this_file_uses_last_opened_path_and_wont_overwrite(self):
+        source = self.root / "Driving Care.docx"
+        source.write_bytes(b"saved version")
+        command = "Save this file with the name of new care"
+        self.assertIn("open the Office file first", self.service.text(command))
+        with patch("tools.office.open_application", return_value="Opened."):
+            self.service.text("Open Driving Care in Word")
+        code = self.approve(command)
+        target = self.root / "new care.docx"
+        self.assertFalse(target.exists())
+        self.assertEqual(self.service.text("/approve " + code), "Saved a copy as new care.docx.")
+        self.assertEqual(target.read_bytes(), source.read_bytes())
+        self.assertIn("already exists", self.service.text(command))
+        self.client.chat.assert_not_called()

@@ -115,6 +115,8 @@ class ApplicationControl:
             lambda args: open_document(args["path"]))
         add("office.find", ("name", "app"), "Open a uniquely matching Office document by name",
             lambda args: open_document(args["name"], args["app"].casefold()))
+        add("office.save_copy", ("path", "name"), "Save the existing Office file as a new copy",
+            office.save_copy, approval="Save a copy of the last saved version beside the original?")
         add("office.replace", ("path", "old", "new"), "Replace exact text in Word or PowerPoint", office.replace,
             approval="Replace every exact match in this document body or slide deck and save the file?")
         add("office.cell", ("path", "cell", "value"), "Set one Excel cell and save the file", office.set_cell,
@@ -136,6 +138,12 @@ class ApplicationControl:
         """Use exact commands first, then ask the local model for a bounded plan."""
         fixed = direct_plan(text)
         if fixed is not None:
+            if len(fixed) == 1 and fixed[0].name == "office.save_copy":
+                if self.last_office_file is None:
+                    return "Ask LEO to open the Office file first, then say Save this file as followed by the new name."
+                return [ToolRequest("office.save_copy", {
+                    "path": str(self.last_office_file), "name": fixed[0].argument["name"],
+                })]
             return fixed
         exact = route(text)
         if exact and not COMPOUND.search(strip_prefix(text)):
@@ -419,6 +427,10 @@ def direct_plan(text: str) -> list[ToolRequest] | None:
 
 
 def office_request(text: str) -> ToolRequest | None:
+    save = re.fullmatch(r"save\s+(?:(?:this|that|the|current)\s+(?:file|document)\s+|it\s+)?"
+                        r"(?:as|with the name(?: of)?|under the name(?: of)?)\s+(.+)", text, re.I)
+    if save:
+        return ToolRequest("office.save_copy", {"name": save[1].strip('"')})
     path = r'(?:"([^"]+\.(?:docx|pptx|xlsx))"|(.+?\.(?:docx|pptx|xlsx)))'
     match = re.fullmatch(r'open\s+(?:file\s+)?' + path, text, re.I)
     if match:

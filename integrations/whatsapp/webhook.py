@@ -164,6 +164,8 @@ class WhatsAppAssistant:
                     for request in plan:
                         if request.name in extensions:
                             OfficeFiles(Workspace(self.roots)).selected(request.argument, extensions[request.name])
+                        elif request.name == "office.save_copy":
+                            OfficeFiles(Workspace(self.roots)).copy_paths(request.argument)
                     preview = "\n".join(
                         f"{tool.description}\n{json.dumps(request.argument, ensure_ascii=False)}"
                         for request, tool in zip(plan, tools)

@@ -133,6 +133,31 @@ class OfficeFiles:
             raise ToolError("That file doesn't match the requested Office app.")
         return path
 
+    def copy_paths(self, args):
+        source = self.selected(args, EXTENSIONS)
+        name = args["name"].strip().strip('"“”')
+        if not name or any(char in name for char in "/\\:"):
+            raise ToolError("Give just the new filename. LEO saves the copy beside the original.")
+        suffix = Path(name).suffix
+        if suffix and suffix.casefold() != source.suffix.casefold():
+            raise ToolError(f"Keep the original {source.suffix} file type.")
+        if not suffix:
+            name += source.suffix
+        return source, self.workspace.path(str(source.with_name(name)), new=True)
+
+    def save_copy(self, args):
+        """Copy the saved version to a new filename without replacing an existing file."""
+        source, target = self.copy_paths(args)
+        with source.open("rb") as handle:
+            data = handle.read(MAX_FILE + 1)
+        if len(data) > MAX_FILE:
+            raise ToolError("Choose an Office file up to 16 MiB.")
+        with target.open("xb") as handle:
+            handle.write(data)
+        if target.read_bytes() != data:
+            raise ToolError("Could not verify the saved copy.")
+        return f"Saved a copy as {target.name}."
+
     def replace(self, args):
         old, new = args["old"], args["new"]
         if old == new or any(char in old + new for char in "\n\r\t"):
