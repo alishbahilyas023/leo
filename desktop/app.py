@@ -17,6 +17,7 @@ def main(argv: list[str] | None = None) -> int:
         client = OllamaClient(args.model)
         from PySide6.QtWidgets import QApplication
         from desktop.session import DesktopSession
+        from desktop.stop_shortcut import StopShortcut
         from desktop.window import LeoWindow
     except ImportError:
         print("Install requirements-gui.txt in LEO's virtual environment.", file=sys.stderr)
@@ -28,8 +29,14 @@ def main(argv: list[str] | None = None) -> int:
     application.setStyle("Fusion")
     application.setStyleSheet(Path(__file__).with_name("theme.qss").read_text(encoding="utf-8"))
     window = LeoWindow(DesktopSession(client))
+    shortcut = StopShortcut(application, window.workspace.cancel)
+    window.workspace.stop.setToolTip("Esc or Ctrl+Alt+F10 to stop" if shortcut.enabled else "Esc to stop in Local chat")
+    window.open_workspace()
     window.show()
-    return application.exec()
+    try:
+        return application.exec()
+    finally:
+        shortcut.close()
 
 
 if __name__ == "__main__":

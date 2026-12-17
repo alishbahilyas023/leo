@@ -38,7 +38,8 @@ class Transcriber:
             with self._load_lock:
                 if directory not in self._models:
                     self._models[directory] = WhisperModel(
-                        str(directory), device="cpu", compute_type="int8", cpu_threads=2
+                        str(directory), device="cpu", compute_type="int8", cpu_threads=2,
+                        local_files_only=True,
                     )
                 return self._models[directory]
         except Exception as exc:

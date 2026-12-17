@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 from desktop.activity import desktop_activity
 from desktop.session import DesktopSession
 from desktop.worker import Decision, Worker
+from desktop.workspace import Workspace
 from threading import Event
 
 from llm.ollama_client import OllamaError
@@ -51,7 +52,7 @@ def _entry(placeholder: str) -> QLineEdit:
 class LeoWindow(QMainWindow):
     """Present chat and local settings while one worker owns active operations."""
 
-    def __init__(self, session: DesktopSession) -> None:
+    def __init__(self, session: DesktopSession, *, workspace_store=None) -> None:
         super().__init__()
         self.session = session
         self.playback = Playback()
@@ -79,11 +80,14 @@ class LeoWindow(QMainWindow):
         nav.addWidget(_label("LEO", "wordmark"))
         nav.addSpacing(16)
         self.nav_buttons = []
-        for index, name in enumerate(("Chat", "Memory", "Integrations", "Settings")):
+        for index, name in enumerate(("Assistant", "Memory", "Integrations", "Settings", "Local chat")):
             button = _button(name, lambda checked=False, page=index: self._page(page), "nav")
             button.setCheckable(True)
             self.nav_buttons.append(button)
-            nav.addWidget(button)
+            if name == "Local chat":
+                nav.insertWidget(2, button)
+            else:
+                nav.addWidget(button)
         nav.addStretch()
         nav.addWidget(_label("Local assistant", "muted"))
         layout.addWidget(sidebar)
@@ -114,6 +118,8 @@ class LeoWindow(QMainWindow):
         settings.setWidgetResizable(True)
         settings.setWidget(self._settings())
         self.pages.addWidget(settings)
+        self.workspace = Workspace(self, workspace_store)
+        self.pages.addWidget(self.workspace)
         content.addWidget(self.pages, 1)
         footer = QHBoxLayout()
         self.status = _label("Ready", "muted")
@@ -131,6 +137,11 @@ class LeoWindow(QMainWindow):
         self.pages.setCurrentIndex(index)
         for i, button in enumerate(self.nav_buttons):
             button.setChecked(i == index)
+        if self.pages.currentWidget() is self.workspace:
+            self.workspace.open()
+
+    def open_workspace(self):
+        self._page(self.pages.indexOf(self.workspace))
 
     def _page_layout(self, title: str, description: str) -> tuple[QWidget, QVBoxLayout]:
         page = QWidget()
@@ -194,11 +205,18 @@ class LeoWindow(QMainWindow):
             editor.addWidget(button)
             self.action_controls.append(button)
         layout.addLayout(editor)
+        exchanges = QHBoxLayout()
+        exchange = _entry("Saved exchange ID")
+        delete_exchange = _button("Delete saved exchange", lambda: self.command(f"/memory forget-chat {exchange.text()}", "memory"))
+        exchanges.addWidget(exchange, 1)
+        exchanges.addWidget(delete_exchange)
+        layout.addLayout(exchanges)
+        self.action_controls.append(delete_exchange)
         return page
 
     def _integrations(self) -> QWidget:
         page, layout = self._page_layout(
-            "Integrations", "Use GitHub and Gmail after connecting your accounts in the terminal."
+            "Integrations", "Optional internet features. Connect GitHub or Gmail in the terminal before use."
         )
         row = QHBoxLayout()
         for label, command in (
@@ -371,7 +389,7 @@ class LeoWindow(QMainWindow):
         self._start(job, "Working", destination)
 
     def _start_record(self) -> None:
-        if self.worker is not None:
+        if self.worker is not None or self.workspace.using_microphone:
             return
         language, spoken = self.language.currentText(), self.speech.isChecked()
         if spoken and language == "English":
@@ -545,6 +563,9 @@ class LeoWindow(QMainWindow):
             self._stop_voice()
 
     def _arm(self) -> None:
+        if self.workspace.using_microphone:
+            self.wake.setChecked(False)
+            return
         if self.worker is not None or self.closing or not self.wake.isChecked():
             return
         language, spoken = self.language.currentText(), self.speech.isChecked()
@@ -700,7 +721,8 @@ class LeoWindow(QMainWindow):
             decision.ready.set()
 
     def closeEvent(self, event) -> None:
-        if self.worker is None:
+        self.workspace.cancel()
+        if self.worker is None and self.workspace.worker is None:
             self.playback.close()
             self.session.dual_stt.close()
             self.session.automation.close()
@@ -708,6 +730,7 @@ class LeoWindow(QMainWindow):
             return
         self.closing = True
         self._stop_voice()
-        self.worker.stop.set()
+        if self.worker is not None:
+            self.worker.stop.set()
         self.status.setText("Finishing the active operation before closing")
         event.ignore()

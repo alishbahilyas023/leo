@@ -75,11 +75,21 @@ class OllamaClient:
 
     def check_model(self) -> None:
         """Verify the service is reachable and the selected model has local weights."""
+        if self.model not in self.installed_models():
+            raise OllamaError(f"Model {self.model} requires installed local GGUF weights. Run ollama pull {self.model}.")
+
+    def installed_models(self) -> list[str]:
+        """List installed local Qwen weights, excluding cloud models and aliases."""
         models = self._request("/api/tags", HEALTH_TIMEOUT).get("models")
         if not isinstance(models, list):
             raise OllamaError("Ollama returned an invalid model list.")
+        local = []
         for model in models:
-            if not isinstance(model, dict) or model.get("name") != self.model:
+            if not isinstance(model, dict) or not isinstance(model.get("name"), str):
+                continue
+            try:
+                OllamaClient(model["name"])
+            except OllamaError:
                 continue
             details = model.get("details")
             if (
@@ -90,14 +100,20 @@ class OllamaClient:
                 or type(model.get("size")) is not int
                 or model["size"] <= 0
             ):
-                raise OllamaError(f"Model {self.model} must have local GGUF weights.")
+                continue
             family = details.get("family")
             if family is not None and (
                 not isinstance(family, str) or not family.casefold().startswith("qwen")
             ):
-                raise OllamaError(f"Model {self.model} must belong to the Qwen family.")
-            return
-        raise OllamaError(f"Model {self.model} is missing. Run ollama pull {self.model}.")
+                continue
+            local.append(model["name"])
+        return sorted(set(local))
+
+    def capabilities(self) -> frozenset[str]:
+        result = self._request("/api/show", HEALTH_TIMEOUT, {"model": self.model})
+        if result.get("remote_host") or result.get("remote_model"):
+            raise OllamaError("Choose a model with local weights.")
+        return frozenset(item for item in result.get("capabilities", []) if isinstance(item, str))
 
     def warm(self) -> None:
         """Ask Ollama to load the usual chat context without generating a reply."""
@@ -125,7 +141,7 @@ class OllamaClient:
             raise OllamaError("Ollama returned an empty or invalid answer. Try asking again.")
         return answer.strip()
 
-    def stream_chat(self, messages: list[dict[str, str]], cancel: Event) -> Iterator[str]:
+    def stream_chat(self, messages: list[dict], cancel: Event, *, workspace=False) -> Iterator[str]:
         """Yield local Ollama NDJSON content until done or canceled."""
         connection = http.client.HTTPConnection(OLLAMA_HOST, OLLAMA_PORT, timeout=30)
         finished = Event()
@@ -133,6 +149,10 @@ class OllamaClient:
             "model": self.model, "messages": messages, "stream": True, "keep_alive": "5m",
             "options": {"num_ctx": CONTEXT_TOKENS, "num_predict": min(OUTPUT_TOKENS, 128)},
         }
+        if workspace:
+            payload["keep_alive"] = self.keep_alive
+            payload["options"]["num_predict"] = OUTPUT_TOKENS
+            payload["think"] = False
         try:
             if cancel.is_set():
                 return
