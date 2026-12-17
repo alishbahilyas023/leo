@@ -8,6 +8,8 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, 
 from PySide6.QtWidgets import QAbstractButton, QApplication, QMenu, QMessageBox
 
 from desktop.activity import activity_directory, is_leo_active
+from desktop.stop_shortcut import APP_HOTKEY_ID, VK_F9, StopShortcut
+from tools.window_accessibility import foreground_window
 
 PROJECT = Path(__file__).resolve().parents[1]
 ARTWORK = Path(__file__).with_name("leo-hud.png")
@@ -143,8 +145,14 @@ class LeoBadge(QAbstractButton):
         menu.addAction("Hide until next sign-in", self.close)
         menu.exec(event.globalPos())
 
-    def open_leo(self):
-        started, _ = QProcess.startDetached(sys.executable, ["-m", "desktop.app"], str(PROJECT))
+    def open_active_app(self):
+        window = foreground_window()
+        if window:
+            self.open_leo("--active-window", str(window[0]), str(window[1]))
+
+    def open_leo(self, *args):
+        options = [arg for arg in args if isinstance(arg, str)]
+        started, _ = QProcess.startDetached(sys.executable, ["-m", "desktop.app", *options], str(PROJECT))
         if not started:
             QMessageBox.warning(self, "LEO", "Could not open the LEO desktop app.")
 
@@ -159,8 +167,14 @@ def main():
     if not lock.tryLock(0):
         return 0
     badge = LeoBadge()
+    shortcut = StopShortcut(app, badge.open_active_app, hotkey_id=APP_HOTKEY_ID, key=VK_F9)
+    if shortcut.enabled:
+        badge.setToolTip("LEO • Ctrl+Alt+F9 to ask about the active app • Drag to move")
     badge.show()
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        shortcut.close()
 
 
 if __name__ == "__main__":

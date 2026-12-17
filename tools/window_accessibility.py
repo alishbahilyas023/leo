@@ -2,6 +2,7 @@
 
 import ctypes
 import os
+import sys
 from ctypes import wintypes
 from dataclasses import dataclass
 from time import monotonic
@@ -15,6 +16,18 @@ class Control:
     name: str
     kind: str
     box: tuple
+
+
+def foreground_window():
+    """Capture the current external window before LEO takes focus."""
+    if sys.platform != "win32":
+        return None
+    user = ctypes.windll.user32
+    user.GetForegroundWindow.restype = wintypes.HWND
+    handle = user.GetForegroundWindow()
+    if handle:
+        return next((window for window in windows() if window[0] == handle), None)
+    return None
 
 
 def windows():

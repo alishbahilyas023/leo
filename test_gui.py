@@ -82,6 +82,36 @@ class GuiTests(unittest.TestCase):
         native.assert_not_called()
         self.assertIsNone(page.worker)
 
+    def test_active_app_question_uses_the_selected_windows_labels(self):
+        from tools.window_accessibility import Control
+
+        page = self.window.computer_control
+        self.assertTrue(page.select_active_window((11, 21, "Newly installed app")))
+        self.client.stream_chat.return_value = iter(["Use the Search button."])
+        with patch("desktop.computer_control.run", return_value=[Control((1,), "Search", "button", (0, 0, 1, 1))]) as native:
+            page.submit("How do I find a note?")
+            self.wait_until(lambda: page.worker is None)
+        self.assertEqual(native.call_args.args[:2], ((11, 21, "Newly installed app"), "inspect"))
+        self.assertIn("Search (button)", self.client.stream_chat.call_args.args[0][-1]["content"])
+        self.assertEqual(page.answer.toPlainText(), "Use the Search button.")
+
+    def test_named_control_requires_approval_and_uses_the_inspected_control(self):
+        from tools.window_accessibility import Control
+
+        page = self.window.computer_control
+        window = (11, 21, "Newly installed app")
+        control = Control((1,), "Save draft", "button", (0, 0, 1, 1))
+        self.assertTrue(page.select_active_window(window))
+        with patch.object(page, "approve", side_effect=(False, True)) as approve, \
+                patch("desktop.computer_control.run", side_effect=([control], [control], "Invoked")) as native:
+            page.submit('click "Save draft"')
+            self.wait_until(lambda: page.worker is None)
+            self.assertEqual(native.call_count, 1)
+            page.submit('click "Save draft"')
+            self.wait_until(lambda: page.worker is None)
+        self.assertIn("Save draft", approve.call_args.args[1])
+        self.assertEqual(native.call_args.args[:3], (window, "click", control))
+
     def test_dashboard_links_open_existing_pages_and_stop_health_polling(self):
         self.window.open_dashboard()
         dashboard = self.window.dashboard

@@ -26,6 +26,12 @@ With Ollama open, run these PowerShell commands from the project folder:
 
 Use **Hold to talk** for a voice request or arm **Hey LEO** for hands-free listening. The desktop and terminal share the local Qwen model and saved memory. [Desktop guide](docs/USER_GUIDE.md#desktop-app)
 
+### Ask LEO from any app
+
+Press **Ctrl+Alt+F9** while using a Windows app. The LEO desktop app or its floating badge must be running. LEO selects the active window automatically, including newly installed apps, with no per-app setup.
+
+Ask “What can I do here?” or “Where is the search box?” LEO answers locally using the labels Windows exposes for that window. Use **Hold to dictate** to enter a question by voice. To act on a control, try `click "Settings"` or `type "Search": notes` with the label you see in the app. LEO asks for approval before clicking or replacing text. Support depends on which labels and actions the app exposes through Windows accessibility.
+
 LEO answers typed questions in a Windows terminal using a locally installed Ollama model. It can use recent replies to answer follow-up questions. Conversations live in memory for the current session.
 
 ## Quick start

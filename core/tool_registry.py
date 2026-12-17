@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tools.app_launcher import open_application, open_project_folder
-from tools.browser import open_linkedin_job, open_linkedin_jobs, open_website, open_youtube_video
+from tools.browser import open_linkedin_job, open_linkedin_jobs, open_linkedin_people, open_website, open_youtube_video
 from tools.file_manager import search_files
 from tools.screenshot import take_screenshot
 from tools.system_info import system_info
@@ -19,6 +19,7 @@ HELP = (
     '  Create a folder named NAME or open PROJECT in VS Code (select a local folder first)\n'
     '  Play TITLE on YouTube or play YOUTUBE_VIDEO_LINK\n'
     '  Search LinkedIn jobs for ROLE or open LinkedIn job ID\n'
+    '  Search LinkedIn people for CEO in INDUSTRY and review a connection note\n'
     '  Search for README.md (start LEO with --search-root PATH)\n'
     '  Check my battery percentage, available storage or system health\n'
     '  Show me running apps\n'
@@ -47,6 +48,7 @@ def build_registry(roots: tuple[Path, ...]) -> dict[str, Tool]:
         "youtube_video": Tool("Open a YouTube video or title search", open_youtube_video, True),
         "linkedin_jobs": Tool("Search for jobs on LinkedIn", open_linkedin_jobs, True),
         "linkedin_job": Tool("Open a LinkedIn job listing", open_linkedin_job, True),
+        "linkedin_people": Tool("Open LinkedIn People results and draft a connection note", open_linkedin_people, True),
         "project_folder": Tool("Open the LEO project folder", lambda _: open_project_folder()),
         "file_search": Tool("Search for a filename", lambda query: search_files(query, roots), True),
         "system_info": Tool("Read an approved system metric", system_info, True),

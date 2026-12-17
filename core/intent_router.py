@@ -23,6 +23,27 @@ _METRICS = {
     "health": {"system status", "system health", "cpu usage", "ram usage", "cpu and ram"},
 }
 
+_LINKEDIN = r"link(?:ed|d)?in"
+
+
+def linkedin_people_request(command: str) -> ToolRequest | None:
+    """Recognize a People search before generic multi-app planning."""
+    command = re.sub(r"^(?:can|could|would) u\s+", "", command, flags=re.I)
+    match = re.fullmatch(rf"search {_LINKEDIN} people for\s+(.+)", command, re.I)
+    if not match:
+        match = re.fullmatch(
+            rf"(?:open (?:my )?{_LINKEDIN}[\s,]+(?:and )?(?:search for|find)\s+|"
+            rf"(?:search for|find)\s+)(.+?)(?:\s+on {_LINKEDIN})?"
+            rf"(?:[\s,]+(?:and|then)\s+connect\b.+)?",
+            command, re.I,
+        )
+        if not match or not re.search(rf"\b{_LINKEDIN}\b", command, re.I):
+            return None
+        if not re.search(r"\b(?:ceos?|chief executive officers?|founders?)\b", match[1], re.I):
+            return None
+    query = re.sub(r"^the\s+", "", match[1], flags=re.I).strip()
+    return ToolRequest("linkedin_people", query)
+
 
 def route(text: str) -> ToolRequest | None:
     """Return an approved request, or leave ordinary text with the chat model."""
@@ -32,6 +53,8 @@ def route(text: str) -> ToolRequest | None:
     normalized = " ".join(text.lower().split())
     if normalized == "/desktop":
         return ToolRequest("help")
+    if people := linkedin_people_request(text):
+        return people
     if normalized in {"screenshot", "take a screenshot", "take screenshot"}:
         return ToolRequest("screenshot")
     match = re.fullmatch(r"(?:play|search for|find)\s+(.+?)\s+on\s+you\s*tube", text, re.I)

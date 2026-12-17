@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from threading import Event
 
-from core.intent_router import ToolRequest, route
+from core.intent_router import ToolRequest, linkedin_people_request, route
 from core.task_executor import execute, validate
 from core.tool_registry import Tool, build_registry
 from llm.ollama_client import OllamaError
@@ -20,7 +20,7 @@ from tools.windows_control import control_window, open_settings, system_volume
 
 LEGACY_REMOTE = {
     "help", "application", "website", "project_folder", "system_info",
-    "youtube_video", "linkedin_jobs", "linkedin_job",
+    "youtube_video", "linkedin_jobs", "linkedin_job", "linkedin_people",
 }
 LOCAL_APPS = {"notepad", "file explorer", "vs code", "paint", "word", "excel", "powerpoint"}
 ACTION_LANGUAGE = re.compile(
@@ -144,6 +144,8 @@ class ApplicationControl:
     def plan(self, text: str, registry: dict[str, Tool]) -> list[ToolRequest] | str | None:
         """Use exact commands first, then ask the local model for a bounded plan."""
         command = strip_polite(strip_prefix(text))
+        if people := linkedin_people_request(command.rstrip(".?!").strip()):
+            return [people]
         sign_in = sign_in_plan(command)
         if sign_in is not None:
             return sign_in

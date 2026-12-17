@@ -32,6 +32,25 @@ class ApplicationTests(unittest.TestCase):
         ])
         self.client.chat.assert_not_called()
 
+    def test_linkedin_ceo_outreach_opens_people_and_returns_a_draft(self):
+        registry = self.control.actions((), self.cancel, remote=True)
+        request = "Leo can u open my linkdin search for the ceos and connect them with a professinal message"
+        planned = self.control.plan(request, registry)
+        self.assertEqual(planned, [ToolRequest("linkedin_people", "ceos")])
+        with patch("tools.browser._open_browser", return_value="Requested browser window.") as launch:
+            result = self.control.run(planned, registry, Mock(), self.cancel)
+        launch.assert_called_once_with("LinkedIn People results",
+                                      "https://www.linkedin.com/search/results/people/?keywords=ceos")
+        self.assertIn("Hi [Name]", result)
+        self.assertIn("Connect → Add a note", result)
+        self.client.chat.assert_not_called()
+
+    def test_linkedin_people_search_keeps_the_requested_scope(self):
+        self.assertEqual(self.control.plan("Search LinkedIn people for AI startup CEOs in Pakistan", self.registry),
+                         [ToolRequest("linkedin_people", "AI startup CEOs in Pakistan")])
+        self.assertEqual(self.control.plan("Search LinkedIn jobs for engineer", self.registry),
+                         [ToolRequest("linkedin_jobs", "engineer")])
+
     def test_model_can_classify_but_cannot_invent_targets(self):
         def plan_for(url):
             self.client.chat.return_value = json.dumps({

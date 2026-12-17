@@ -93,6 +93,21 @@ def open_linkedin_job(identifier: str) -> str:
     return _open_browser("the LinkedIn job listing", WEBSITES["linkedin"] + f"jobs/view/{identifier}/")
 
 
+def open_linkedin_people(query: str) -> str:
+    """Open a user-directed People search and return an editable invitation draft."""
+    query = " ".join(query.split())
+    if not query or len(query) > 140 or not query.isprintable():
+        raise ToolError("Enter a short role, industry or location to search on LinkedIn.")
+    status = _open_browser("LinkedIn People results", WEBSITES["linkedin"] + "search/results/people/?" +
+                           urlencode({"keywords": query}))
+    return (
+        f"{status}\n\n"
+        "Choose a profile, replace the placeholders, and use Connect → Add a note to review and send.\n\n"
+        "Hi [Name], I’m interested in [specific work] at [Company] and would welcome the chance to "
+        "connect and follow your work. Best, [Your name]"
+    )
+
+
 def claude_search(args: dict[str, str]) -> str:
     """Open Claude and put the explicit search prompt on the Windows clipboard."""
     if sys.platform != "win32":
