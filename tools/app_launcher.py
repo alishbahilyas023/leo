@@ -93,21 +93,26 @@ def open_project_folder() -> str:
     return f"Requested Explorer to open {PROJECT}."
 
 
-def open_installed_application(name: str) -> str:
-    """Resolve an exact Start menu name in the current Windows account."""
-    if not name or len(name) > 120 or not name.isprintable() or re.search(r"[/\\:<>|*?]", name):
-        raise ToolError("Use the app name shown in Windows Start, for example Open Calculator.")
+def installed_start_apps() -> list[dict[str, str]]:
+    """Read the current Windows account's Start menu registrations."""
     if sys.platform != "win32":
-        raise ToolError("Opening installed apps requires Windows.")
+        raise ToolError("The Start menu app list requires Windows.")
     command = (
         "$ErrorActionPreference = 'Stop'; "
         "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
         "ConvertTo-Json -Compress -InputObject @(Get-StartApps | Select-Object Name,AppID)"
     )
     try:
-        apps = json.loads(start_apps(command, encoding="utf-8"))
+        return json.loads(start_apps(command, encoding="utf-8"))
     except (OSError, subprocess.SubprocessError, UnicodeError, ValueError) as exc:
         raise ToolError("Windows couldn't read the Start menu app list. Try again on the laptop.") from exc
+
+
+def open_installed_application(name: str) -> str:
+    """Resolve an exact Start menu name in the current Windows account."""
+    if not name or len(name) > 120 or not name.isprintable() or re.search(r"[/\\:<>|*?]", name):
+        raise ToolError("Use the app name shown in Windows Start, for example Open Calculator.")
+    apps = installed_start_apps()
     target_name = name.casefold()
     shortened = re.sub(r"^(?:a|an|my)\s+", "", target_name).removesuffix(" app")
     for target in dict.fromkeys((target_name, shortened)):

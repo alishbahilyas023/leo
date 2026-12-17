@@ -38,6 +38,13 @@ Keep the bridge running in your signed-in Windows session. Text or say “Open Y
 
 To launch an installed Windows app, text or say `Open` followed by its Start menu name, such as `Open Calculator`, `Open Paint`, or `Open Task Manager`. LEO looks up the current Start menu on each request, so newly installed apps work as soon as Windows lists them there.
 
+### Use controls inside an app
+
+- Send `List apps` for the first page of Start menu names, then `List apps page 2` for more.
+- Open the app, then send `Show controls in Calculator` or `What can I do in Clock?` to see what Windows exposes on the current screen. Add `page 2` for more controls. If the app has several windows, send `List open windows` and use the full title.
+- Copy labels into a command like `Click "One" in Calculator`, `Type "meeting notes" into "Text editor" in Notepad`, or `Scroll down "History" in Calculator` when the listed control supports that action.
+- Review the control and window in LEO's preview, then type the `/approve` command it gives you. For voice requests, send `/preview` first. After changing views, send `Show controls in APP` again to see the new screen's controls.
+
 ## YouTube, LinkedIn, GitHub and Gmail
 
 - Say or type “Open YouTube and play TITLE by ARTIST” or “Play TITLE on YouTube.” LEO searches and starts a matching video in its Chrome window. If it cannot find a clear match, include the artist or channel. Use “Search YouTube for TITLE” to browse results without starting playback, or paste a video link after `Play` to play that video directly.

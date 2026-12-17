@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 from integrations.whatsapp.audio import decode_note, encode_opus
 from integrations.whatsapp.webhook import WhatsAppAssistant, make_server
 from security.permissions import ToolError
+from tools.window_accessibility import Control
 from voice.microphone import VoiceError
 
 
@@ -67,6 +68,37 @@ class WhatsAppTests(unittest.TestCase):
             self.assertIn("outside the approved list", service.text("Open cmd.exe"))
             shell.assert_not_called()
         client.chat.assert_not_called()
+
+    def test_app_controls_discover_and_pin_the_target_until_single_use_approval(self):
+        service = WhatsAppAssistant(Mock())
+        window = (10, 20, "Untitled - Example Notes")
+        editor = Control((8,), "Text editor", "edit", (0, 0, 100, 10), ("type",))
+        with (patch("integrations.whatsapp.app_controls.open_windows", return_value=[window]),
+              patch("integrations.whatsapp.app_controls.run", side_effect=([editor], [editor], "Text verified")) as native,
+              patch("core.task_executor.audit")):
+            self.assertIn('"Text editor"', service.text("What can I do in Example Notes?"))
+            preview = service.text('Type "test text" into "Text editor" in Example Notes')
+            self.assertIn("Untitled - Example Notes", preview)
+            command = preview.split("Type /approve ", 1)[1].split(" ", 1)[0]
+            self.assertEqual(native.call_count, 2)
+            self.assertEqual(service.text(f"/approve {command}"), "Text verified")
+            self.assertEqual(native.call_args.args[:4], (window, "type", editor, "test text"))
+            self.assertIn("No pending", service.text(f"/approve {command}"))
+        service.assistant.client.chat.assert_not_called()
+
+    def test_app_controls_decline_ambiguous_windows_and_labels(self):
+        service = WhatsAppAssistant(Mock())
+        first = (10, 20, "One - Example Notes")
+        second = (11, 20, "Two - Example Notes")
+        save = Control((8,), "Save", "button", (0, 0, 100, 10), ("click",))
+        other_save = Control((9,), "Save", "button", (0, 0, 10, 10), ("click",))
+        with (patch("integrations.whatsapp.app_controls.open_windows", return_value=[first, second]),
+              patch("integrations.whatsapp.app_controls.run", return_value=[save, other_save]) as native):
+            self.assertIn("multiple windows", service.text("Click Save in Example Notes"))
+            native.assert_not_called()
+            self.assertIn("unique label", service.text('Click "Save" in "One - Example Notes"'))
+            self.assertEqual(native.call_args.args[:2], (first, "discover"))
+            self.assertIn("No pending", service.text("/preview"))
 
     def test_account_commands_require_text_and_explicit_email_confirmation(self):
         service = WhatsAppAssistant(Mock())

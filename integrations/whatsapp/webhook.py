@@ -9,6 +9,7 @@ import secrets
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from collections.abc import Callable
 from threading import Event, Thread
 from time import monotonic, sleep
 from contextlib import suppress
@@ -22,6 +23,7 @@ from core.tool_registry import build_registry
 from integrations.github.client import handle_github
 from integrations.gmail.commands import GmailCommands
 from integrations.http import IntegrationError
+from integrations.whatsapp.app_controls import AppAction, app_command
 from integrations.whatsapp.audio import MAX_VOICE_BYTES, decode_note, synthesize_note
 from integrations.whatsapp.file_delivery import (
     SELF_SEND, SEND_REQUEST, PendingFile, prepare_file, prepare_self_file, send_gmail_file,
@@ -40,6 +42,7 @@ DESKTOP_ACTIONS = {
 }
 DESKTOP_HELP = (
     "Send Open followed by an app's Windows Start menu name, for example Open Calculator. "
+    "Send List apps to see installed names, or Show controls in Calculator to see available actions. "
     "You can also open YouTube, GitHub, LinkedIn or the LEO project folder, and ask for battery status, "
     "available storage, system health or running apps. Say Open YouTube and play TITLE to search and play, "
     "Search LinkedIn jobs for ROLE, or Open LinkedIn job ID. "
@@ -133,7 +136,7 @@ class WhatsAppAssistant:
                 if pending is None or monotonic() >= pending[3]:
                     self.desktop_confirmation = None
                     return "No pending desktop action. Send your request again."
-                code, plan, preview, _ = pending
+                code, perform, preview, _ = pending
                 if prefix.lower() == "/preview":
                     return preview
                 self.desktop_confirmation = None
@@ -141,15 +144,18 @@ class WhatsAppAssistant:
                     return "Desktop action canceled."
                 if not secrets.compare_digest(command.strip().encode(), code.encode()):
                     return "Approval code did not match. Send the desktop request again."
-                cancel = Event()
-                registry = self.automation.actions(self.roots, cancel, remote=True, phone_control=True)
-                return self.automation.run(plan, registry, lambda _: True, cancel)
+                return perform()
             if prefix.lower() in {"/gmail", "/github"}:
                 if voice:
                     return f"Type {prefix.lower()} in WhatsApp to review account details in text."
                 if prefix.lower() == "/github":
                     return handle_github(command)
                 return self.mail_command(command)
+            app_reply = app_command(command_text)
+            if isinstance(app_reply, AppAction):
+                return self.preview_action(app_reply.preview(), app_reply.perform, voice=voice)
+            if app_reply is not None:
+                return app_reply
             cancel = Event()
             registry = self.automation.actions(self.roots, cancel, remote=True, phone_control=True)
             plan = self.automation.plan(question, registry)
@@ -180,10 +186,7 @@ class WhatsAppAssistant:
                     )
                     if len(preview) > 12_000:
                         return "This plan is too long to preview in WhatsApp. Shorten the request."
-                    code = f"{secrets.randbelow(1_000_000):06d}"
-                    preview += f"\n\nType /approve {code} within five minutes, or /cancel."
-                    self.desktop_confirmation = (code, plan, preview, monotonic() + 300)
-                    return "This task needs approval. Type /preview to see the exact plan and code." if voice else preview
+                    return self.preview_action(preview, lambda: self.run_approved_plan(plan), voice=voice)
             if plan is not None:
                 return self.automation.run(plan, registry, lambda _: False, cancel)
         except (ToolError, IntegrationError) as exc:
@@ -201,6 +204,17 @@ class WhatsAppAssistant:
         if voice:
             guidance += " Reply briefly in English for a voice note."
         return self.assistant.ask(question, instructions=guidance)
+
+    def preview_action(self, preview: str, perform: Callable[[], str], *, voice: bool) -> str:
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        preview += f"\n\nType /approve {code} within five minutes, or /cancel."
+        self.desktop_confirmation = (code, perform, preview, monotonic() + 300)
+        return "This task needs approval. Type /preview to see the exact plan and code." if voice else preview
+
+    def run_approved_plan(self, plan) -> str:
+        cancel = Event()
+        registry = self.automation.actions(self.roots, cancel, remote=True, phone_control=True)
+        return self.automation.run(plan, registry, lambda _: True, cancel)
 
     def mail_command(self, command: str) -> str:
         """Require a fresh, single-use code for the exact email preview."""

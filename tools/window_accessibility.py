@@ -4,7 +4,7 @@ import ctypes
 import os
 import sys
 from ctypes import wintypes
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from time import monotonic
 
 from security.permissions import ToolError
@@ -16,6 +16,26 @@ class Control:
     name: str
     kind: str
     box: tuple
+    actions: tuple[str, ...] = field(default=(), compare=False)
+
+
+def supported_actions(element, api) -> tuple[str, ...]:
+    actions = []
+    if any(element.GetCurrentPropertyValue(prop) for prop in (
+        api.UIA_IsInvokePatternAvailablePropertyId, api.UIA_IsSelectionItemPatternAvailablePropertyId,
+        api.UIA_IsTogglePatternAvailablePropertyId,
+    )):
+        actions.append("click")
+    if (element.CurrentControlType == api.UIA_EditControlTypeId
+            and element.GetCurrentPropertyValue(api.UIA_IsValuePatternAvailablePropertyId)):
+        value = element.GetCurrentPattern(api.UIA_ValuePatternId).QueryInterface(api.IUIAutomationValuePattern)
+        if not value.CurrentIsReadOnly:
+            actions.append("type")
+    if element.GetCurrentPropertyValue(api.UIA_IsScrollPatternAvailablePropertyId):
+        scroll = element.GetCurrentPattern(api.UIA_ScrollPatternId).QueryInterface(api.IUIAutomationScrollPattern)
+        if scroll.CurrentVerticallyScrollable:
+            actions.extend(("up", "down"))
+    return tuple(actions)
 
 
 def foreground_window():
@@ -57,8 +77,11 @@ def windows():
 def run(window, operation, expected, value, stop):
     if stop.is_set():
         return None
-    import comtypes
-    from comtypes.client import CreateObject, GetModule
+    try:
+        import comtypes
+        from comtypes.client import CreateObject, GetModule
+    except ImportError as exc:
+        raise ToolError("Install requirements-desktop.txt to use Windows app controls.") from exc
 
     comtypes.CoInitialize()
     try:
@@ -101,10 +124,13 @@ def run(window, operation, expected, value, stop):
             if not name or element.CurrentProcessId == os.getpid():
                 continue
             bounds = element.CurrentBoundingRectangle
+            actions = supported_actions(element, api) if operation == "discover" else ()
+            if operation == "discover" and not actions:
+                continue
             control = Control(tuple(element.GetRuntimeId()), name[:160], element.CurrentLocalizedControlType,
-                              (bounds.left, bounds.top, bounds.right, bounds.bottom))
+                              (bounds.left, bounds.top, bounds.right, bounds.bottom), actions)
             controls.append(control)
-            if operation == "inspect" or control != expected:
+            if operation in {"inspect", "discover"} or control != expected:
                 continue
             if stop.is_set():
                 return None
@@ -113,10 +139,17 @@ def run(window, operation, expected, value, stop):
             if operation == "point":
                 return control.box
             if operation == "click":
-                pattern = element.GetCurrentPattern(10000).QueryInterface(api.IUIAutomationInvokePattern)
-                if not stop.is_set():
-                    pattern.Invoke()
-                return "The selected control accepted Invoke. Inspect the app to check the outcome."
+                for property_id, pattern_id, interface, method in (
+                    (api.UIA_IsInvokePatternAvailablePropertyId, api.UIA_InvokePatternId, api.IUIAutomationInvokePattern, "Invoke"),
+                    (api.UIA_IsSelectionItemPatternAvailablePropertyId, api.UIA_SelectionItemPatternId, api.IUIAutomationSelectionItemPattern, "Select"),
+                    (api.UIA_IsTogglePatternAvailablePropertyId, api.UIA_TogglePatternId, api.IUIAutomationTogglePattern, "Toggle"),
+                ):
+                    if element.GetCurrentPropertyValue(property_id):
+                        pattern = element.GetCurrentPattern(pattern_id).QueryInterface(interface)
+                        if not stop.is_set():
+                            getattr(pattern, method)()
+                        return f"Windows accepted {method.lower()} on {control.name}."
+                raise ToolError("The control no longer supports clicks or selection.")
             if operation == "type":
                 if element.CurrentControlType != 50004 or element.CurrentIsPassword:
                     raise ToolError("Choose an editable text field. Password fields are excluded.")
@@ -136,7 +169,7 @@ def run(window, operation, expected, value, stop):
                 if pattern.CurrentVerticalScrollPercent == before:
                     raise ToolError("The scroll position did not change.")
                 return "The app reported a changed scroll position."
-        if operation == "inspect":
+        if operation in {"inspect", "discover"}:
             return controls
         raise ToolError("The control changed or was unavailable. Inspect the window again.")
     except (comtypes.COMError, OSError, ValueError, AttributeError) as exc:
