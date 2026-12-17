@@ -34,6 +34,7 @@ def main(argv: list[str] | None = None) -> int:
     def stop():
         window.workspace.cancel()
         window.computer_control.cancel()
+        window.browser_automation.cancel()
 
     shortcut = StopShortcut(application, stop)
     window.workspace.stop.setToolTip("Esc or Ctrl+Alt+F10 to stop" if shortcut.enabled else "Esc to stop in Local chat")

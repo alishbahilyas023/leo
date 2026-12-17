@@ -17,9 +17,11 @@ from desktop.worker import Decision, Worker
 from desktop.workspace import Workspace
 from desktop.computer_control import ComputerControl
 from desktop.dashboard import Dashboard
+from desktop.browser_automation import BrowserAutomation
 from threading import Event
 
 from llm.ollama_client import OllamaError
+from integrations.skyvern.instructions import browser_instruction
 from voice.endpoint import SileroStream, record_speech
 from voice.latency import State, VoiceTiming
 from voice.microphone import Microphone, VoiceError
@@ -82,9 +84,9 @@ class LeoWindow(QMainWindow):
         nav.addWidget(_label("LEO", "wordmark"))
         nav.addWidget(_label("DESKTOP ASSISTANT", "sidebarCaption"))
         nav.addSpacing(16)
-        names = ("Assistant", "Memory", "Integrations", "Settings", "Local chat", "Computer control", "Dashboard")
+        names = ("Assistant", "Memory", "Integrations", "Settings", "Local chat", "Computer control", "Dashboard", "Browser automation")
         self.nav_buttons = [None] * len(names)
-        for index in (6, 4, 0, 5, 1, 2, 3):
+        for index in (6, 4, 0, 5, 7, 1, 2, 3):
             name = names[index]
             button = _button(name, lambda checked=False, page=index: self._page(page), "nav")
             button.setCheckable(True)
@@ -137,6 +139,8 @@ class LeoWindow(QMainWindow):
         self.dashboard_page.setWidgetResizable(True)
         self.dashboard_page.setWidget(self.dashboard)
         self.pages.addWidget(self.dashboard_page)
+        self.browser_automation = BrowserAutomation(self)
+        self.pages.addWidget(self.browser_automation)
 
         self._page(0)
         self._network()
@@ -389,6 +393,8 @@ class LeoWindow(QMainWindow):
 
     def command(self, text: str, destination: str = "chat") -> None:
         """Send user input through a single session worker."""
+        if destination == "chat" and self.route_browser(text):
+            return
         if self.worker is not None:
             return
         if destination == "chat":
@@ -402,6 +408,17 @@ class LeoWindow(QMainWindow):
                     worker.update.emit(destination, result)
 
         self._start(job, "Working", destination)
+
+    def route_browser(self, text):
+        instruction = browser_instruction(text)
+        if instruction is None:
+            return False
+        browser = self.browser_automation
+        self.open_page(browser)
+        if instruction and browser.worker is None:
+            browser.instructions.setPlainText(instruction)
+            browser.start()
+        return True
 
     def _start_record(self) -> None:
         if self.worker is not None or self.workspace.using_microphone:
@@ -738,7 +755,9 @@ class LeoWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         self.workspace.cancel()
         self.computer_control.cancel()
-        if self.worker is None and self.workspace.worker is None and self.computer_control.worker is None:
+        self.browser_automation.cancel()
+        if all(worker is None for worker in (self.worker, self.workspace.worker, self.computer_control.worker,
+                                              self.browser_automation.worker)):
             self.playback.close()
             self.session.dual_stt.close()
             self.session.automation.close()

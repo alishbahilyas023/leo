@@ -361,6 +361,9 @@ class Workspace(QWidget):
 
     def _submit(self):
         prompt = self.prompt.text().strip()
+        if prompt and self.worker is None and self.owner.route_browser(prompt):
+            self.prompt.clear()
+            return
         if prompt and self.worker is not None and self.operation == "answer" and not self.worker.stop.is_set():
             if not self.pending:
                 self.pending = prompt
