@@ -15,6 +15,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         client = OllamaClient(args.model)
+        from PySide6.QtGui import QIcon
         from PySide6.QtWidgets import QApplication
         from desktop.session import DesktopSession
         from desktop.stop_shortcut import StopShortcut
@@ -26,6 +27,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(str(exc))
     application = QApplication([sys.argv[0]])
     application.setApplicationName("LEO")
+    application.setWindowIcon(QIcon(str(Path(__file__).with_name("leo-hud.png"))))
     application.setStyle("Fusion")
     application.setStyleSheet(Path(__file__).with_name("theme.qss").read_text(encoding="utf-8"))
     window = LeoWindow(DesktopSession(client))
@@ -35,7 +37,7 @@ def main(argv: list[str] | None = None) -> int:
 
     shortcut = StopShortcut(application, stop)
     window.workspace.stop.setToolTip("Esc or Ctrl+Alt+F10 to stop" if shortcut.enabled else "Esc to stop in Local chat")
-    window.open_workspace()
+    window.open_dashboard()
     window.show()
     try:
         return application.exec()

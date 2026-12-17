@@ -16,6 +16,7 @@ from desktop.session import DesktopSession
 from desktop.worker import Decision, Worker
 from desktop.workspace import Workspace
 from desktop.computer_control import ComputerControl
+from desktop.dashboard import Dashboard
 from threading import Event
 
 from llm.ollama_client import OllamaError
@@ -66,7 +67,7 @@ class LeoWindow(QMainWindow):
         self.setWindowTitle("LEO")
         self.setMinimumSize(770, 480)
         available = self.screen().availableGeometry()
-        self.resize(min(1100, available.width() - 24), min(720, available.height() - 56))
+        self.resize(min(1180, available.width() - 24), min(760, available.height() - 45))
 
         frame = QWidget()
         layout = QHBoxLayout(frame)
@@ -74,23 +75,22 @@ class LeoWindow(QMainWindow):
         layout.setSpacing(0)
         self.setCentralWidget(frame)
         sidebar = QFrame(objectName="sidebar")
-        sidebar.setFixedWidth(176)
+        sidebar.setFixedWidth(182)
         nav = QVBoxLayout(sidebar)
         nav.setContentsMargins(17, 24, 17, 18)
         nav.setSpacing(7)
         nav.addWidget(_label("LEO", "wordmark"))
+        nav.addWidget(_label("DESKTOP ASSISTANT", "sidebarCaption"))
         nav.addSpacing(16)
-        self.nav_buttons = []
-        for index, name in enumerate(("Assistant", "Memory", "Integrations", "Settings", "Local chat", "Computer control")):
+        names = ("Assistant", "Memory", "Integrations", "Settings", "Local chat", "Computer control", "Dashboard")
+        self.nav_buttons = [None] * len(names)
+        for index in (6, 4, 0, 5, 1, 2, 3):
+            name = names[index]
             button = _button(name, lambda checked=False, page=index: self._page(page), "nav")
             button.setCheckable(True)
-            self.nav_buttons.append(button)
-            if name == "Local chat":
-                nav.insertWidget(2, button)
-            else:
-                nav.addWidget(button)
+            self.nav_buttons[index] = button
+            nav.addWidget(button)
         nav.addStretch()
-        nav.addWidget(_label("Local assistant", "muted"))
         layout.addWidget(sidebar)
 
         content = QVBoxLayout()
@@ -131,6 +131,12 @@ class LeoWindow(QMainWindow):
         self.stop_button.hide()
         footer.addWidget(self.stop_button)
         content.addLayout(footer)
+        self.dashboard = Dashboard(self)
+        self.dashboard_page = QScrollArea()
+        self.dashboard_page.setFrameShape(QFrame.Shape.NoFrame)
+        self.dashboard_page.setWidgetResizable(True)
+        self.dashboard_page.setWidget(self.dashboard)
+        self.pages.addWidget(self.dashboard_page)
 
         self._page(0)
         self._network()
@@ -144,7 +150,13 @@ class LeoWindow(QMainWindow):
             self.workspace.open()
 
     def open_workspace(self):
-        self._page(self.pages.indexOf(self.workspace))
+        self.open_page(self.workspace)
+
+    def open_dashboard(self):
+        self.open_page(self.dashboard_page)
+
+    def open_page(self, page):
+        self._page(self.pages.indexOf(page))
 
     def _page_layout(self, title: str, description: str) -> tuple[QWidget, QVBoxLayout]:
         page = QWidget()
@@ -332,7 +344,7 @@ class LeoWindow(QMainWindow):
             cursor.insertBlock()
             cursor.insertBlock()
         style = QTextCharFormat()
-        style.setForeground(QColor("#8be1ca" if author == "LEO" else "#b5bffa"))
+        style.setForeground(QColor("#58dcee" if author == "LEO" else "#b5bffa"))
         cursor.insertText(author + "\n", style)
         style.setForeground(QColor("#eef0f6"))
         cursor.insertText(text, style)

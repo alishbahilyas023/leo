@@ -6,7 +6,7 @@ The optional Baileys bridge answers text and voice notes in your **Message yours
 
 ## Desktop app
 
-The desktop app opens the local chat workspace for streaming replies, saved history, and document Q&A. See the [local workspace guide](docs/LOCAL_WORKSPACE.md) for offline setup, optional vision, and the feature checklist.
+The desktop app opens the LEO dashboard with voice input, live CPU and memory readings, and shortcuts to local chat and computer control. See the [local workspace guide](docs/LOCAL_WORKSPACE.md) for offline setup, optional vision, and the feature checklist.
 
 The floating **LEO** badge stays above other windows. Its rings rotate while LEO handles a desktop request or a WhatsApp text or voice note. Click it to open LEO, drag it to move it, or use its right-click menu to hide it until your next sign-in. Install it once from the LEO folder to have it start with Windows.
 

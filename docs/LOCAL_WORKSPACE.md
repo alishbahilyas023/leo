@@ -14,9 +14,11 @@ Open Ollama from the Windows Start menu if it is stopped. Then launch LEO from t
 .\.venv\Scripts\python.exe -m desktop.app
 ```
 
-LEO opens **Local chat**. Its chat requests use `127.0.0.1:11434` and require an installed local Qwen model. LEO never switches to an API or remote inference service. For an Ollama-wide cloud restriction, see [Ollama's local-only setting](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features). **Assistant** retains the original desktop commands and wake mode. Open **Integrations** deliberately for internet services such as GitHub and Gmail. WhatsApp continues to use its existing separate bridge.
+LEO opens **Dashboard**. Select **Open local chat** to start a conversation. Local chat requests use `127.0.0.1:11434` and require an installed local Qwen model. LEO never switches to an API or remote inference service. For an Ollama-wide cloud restriction, see [Ollama's local-only setting](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features). **Assistant** retains the original desktop commands and wake mode. Open **Integrations** deliberately for internet services such as GitHub and Gmail. WhatsApp continues to use its existing separate bridge.
 
 ## Daily use
+
+- **Dashboard** shows CPU load, memory use, and current LEO activity. **Open local chat** starts a typed conversation. **Hold to talk** uses the existing Assistant voice workflow. Use **Quick access** to reach Computer control, Memory, or Integrations.
 
 - Use **New chat** and **Search chats** to work with saved conversations. Send a follow-up during generation to queue one message. **Stop** or **Esc** cancels generation and clears the queued follow-up. On Windows, **Ctrl+Alt+F10** does this from another app when the shortcut is available. Hover over **Stop** to see the active keys. An interrupted reply is discarded.
 - Choose the exchange in the **Turn** selector. **Edit** lets you change a prompt and regenerate or edit the reply yourself. **Regenerate** reruns the selected prompt with the current model, instructions, and attachments. Revising an earlier exchange creates a separate chat and preserves the original. Export saves a JSON file with both sides of the conversation, model names, sources, and attachment names.

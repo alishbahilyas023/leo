@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 try:
     from PySide6.QtCore import QRect, QTimer
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLineEdit
+    from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLineEdit, QPushButton
 except ImportError:
     QApplication = None
 else:
@@ -81,6 +81,17 @@ class GuiTests(unittest.TestCase):
             page.submit("click 1")
         native.assert_not_called()
         self.assertIsNone(page.worker)
+
+    def test_dashboard_links_open_existing_pages_and_stop_health_polling(self):
+        self.window.open_dashboard()
+        dashboard = self.window.dashboard
+        self.assertTrue(dashboard.samples.isActive())
+        dashboard.cards[0].findChild(QPushButton).click()
+        self.assertIs(self.window.pages.currentWidget(), self.window.computer_control)
+        self.assertFalse(dashboard.samples.isActive())
+        self.window.open_dashboard()
+        dashboard.cards[2].findChild(QPushButton).click()
+        self.assertEqual(self.window.pages.currentIndex(), 2)
 
     def test_badge_animates_for_a_whatsapp_pulse_and_stops_when_it_expires(self):
         with TemporaryDirectory() as folder:

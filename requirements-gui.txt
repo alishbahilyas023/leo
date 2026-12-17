@@ -1,4 +1,4 @@
 PySide6-Essentials==6.8.3
 pypdf==6.21.4
-Pillow==12.3.0
+-r requirements-desktop.txt
 comtypes>=1.4,<2; sys_platform == 'win32'
