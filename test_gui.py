@@ -112,6 +112,16 @@ class GuiTests(unittest.TestCase):
         self.assertIn("Save draft", approve.call_args.args[1])
         self.assertEqual(native.call_args.args[:3], (window, "click", control))
 
+    def test_dashboard_brain_tracks_activity_only_while_visible(self):
+        self.window.open_dashboard()
+        dashboard = self.window.dashboard
+        with patch("desktop.dashboard.is_leo_active", return_value=True):
+            dashboard._sync_activity()
+            self.assertTrue(dashboard.emblem.pulse.isActive())
+            self.assertIn("ACTIVE", dashboard.signal.text())
+            self.window.open_workspace()
+            self.assertFalse(dashboard.emblem.pulse.isActive())
+
     def test_dashboard_links_open_existing_pages_and_stop_health_polling(self):
         self.window.open_dashboard()
         dashboard = self.window.dashboard

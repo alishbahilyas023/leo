@@ -1,9 +1,9 @@
 """LEO's home screen and local system readings."""
 
-from pathlib import Path
+
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QPixmap
+from desktop.brain import BrainDisplay
 from PySide6.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QLabel, QProgressBar, QPushButton,
     QVBoxLayout, QWidget,
@@ -31,7 +31,7 @@ class Dashboard(QWidget):
         layout.setContentsMargins(0, 2, 3, 6)
         layout.setSpacing(16)
 
-        title = _label("Dashboard", "dashboardTitle")
+        title = _label("Command center", "dashboardTitle")
         layout.addWidget(title)
         self.main_grid = QGridLayout()
         self.main_grid.setSpacing(14)
@@ -57,45 +57,27 @@ class Dashboard(QWidget):
 
     def _hero(self):
         panel = QFrame(objectName="dashboardHero")
-        panel.setMinimumHeight(218)
-        row = QHBoxLayout(panel)
-        row.setContentsMargins(21, 21, 16, 21)
-        row.setSpacing(8)
-        copy = QVBoxLayout()
-        copy.setSpacing(9)
-        copy.addWidget(_label("LOCAL ASSISTANT", "dashboardKicker"))
-        copy.addWidget(_label("What can I help\nwith today?", "heroTitle"))
-        copy.addWidget(_label("Start a local chat or speak a request.", "dashboardCopy"))
-        copy.addStretch()
-
+        copy = QVBoxLayout(panel)
+        copy.setContentsMargins(16, 16, 16, 18)
+        copy.setSpacing(6)
+        self.signal = _label("LEO  /  STANDBY", "dashboardKicker")
+        copy.addWidget(self.signal, alignment=Qt.AlignmentFlag.AlignCenter)
+        self.emblem = BrainDisplay()
+        copy.addWidget(self.emblem)
         actions = QHBoxLayout()
+        actions.addStretch()
         actions.setSpacing(8)
         self.chat = QPushButton("Open local chat", objectName="primary")
         self.chat.clicked.connect(self.owner.open_workspace)
         self.voice = QPushButton("Hold to talk")
         self.voice.setAccessibleName("Microphone, hold to talk from Dashboard")
         self.voice.pressed.connect(self.owner._start_record)
+        self.voice.pressed.connect(self._sync_activity)
         self.voice.released.connect(self._finish_recording)
         actions.addWidget(self.chat)
         actions.addWidget(self.voice)
         actions.addStretch()
         copy.addLayout(actions)
-        row.addLayout(copy, 1)
-
-        self.emblem = QLabel(objectName="dashboardEmblem")
-        self.emblem.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.emblem.setFixedSize(154, 154)
-        art = QPixmap(str(Path(__file__).with_name("leo-hud.png")))
-        if not art.isNull():
-            ratio = self.devicePixelRatioF()
-            size = round(150 * ratio)
-            art = art.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio,
-                             Qt.TransformationMode.SmoothTransformation)
-            art.setDevicePixelRatio(ratio)
-            self.emblem.setPixmap(art)
-        else:
-            self.emblem.setText("LEO")
-        row.addWidget(self.emblem)
         return panel
 
     def _finish_recording(self):
@@ -155,7 +137,7 @@ class Dashboard(QWidget):
     def resizeEvent(self, event):
         width = event.size().width()
         self._arrange(width < 660)
-        self.emblem.setVisible(width >= 480)
+
         super().resizeEvent(event)
 
     def showEvent(self, event):
@@ -173,6 +155,7 @@ class Dashboard(QWidget):
 
     def hideEvent(self, event):
         self.samples.stop()
+        self.emblem.set_active(False)
         super().hideEvent(event)
 
     def _refresh(self):
@@ -203,3 +186,7 @@ class Dashboard(QWidget):
         else:
             status = "No active requests"
         self.activity.setText(status)
+        busy = status != "No active requests"
+        self.emblem.set_active(busy and self.isVisible())
+        mode = "LISTENING" if owner.kind == "record" and owner.worker else "ACTIVE" if busy else "STANDBY"
+        self.signal.setText(f"LEO  /  {mode}")
