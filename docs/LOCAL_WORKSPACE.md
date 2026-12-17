@@ -34,6 +34,12 @@ ollama pull qwen3.5:0.8b
 
 **Capture screen** requests permission before taking a single image of the primary display after five seconds. Switch to the app you want help with during that interval. Ask about a visible control, or select **Discard screen**. LEO sends the capture to the local vision model in memory and does not save it with the conversation. The text you send and the model's response are saved. Small text may be hard for the model to read on a full screen capture.
 
+## Computer control on Windows
+
+Open **Computer control**, choose **Find windows**, select a target, and use **Allow & inspect**. LEO displays Windows accessibility labels for the selected window. Enter `focus`, `point 3`, `click 3`, `type 3: text`, or `scroll down 3`, replacing `3` with the displayed control number. **Hold to dictate** uses local speech recognition and lets you review the command before running it. Inspect again after acting to see the result and obtain fresh control numbers. LEO asks for approval before invoking a button or replacing field text. **Stop** and the Windows stop shortcut cancel pending work. Windows actions already accepted by the target app may finish.
+
+This mode works with controls that expose the relevant Windows accessibility pattern. Password fields are excluded. Highlights work on the primary display. The app reads on demand, with no live audiovisual feed, automatic mouse takeover, freehand drawing, or autonomous multi-app planning. This mode is local to the LEO window.
+
 ## Feature checklist
 
 | Capability | Existing LEO | Local workspace |
@@ -44,8 +50,8 @@ ollama pull qwen3.5:0.8b
 | Document Q&A | Office commands for existing local files | Local file import, relevant excerpts, and source locations |
 | Voice | Faster-Whisper and Windows speech, plus the existing wake mode | Push-to-talk transcription and read aloud with the same components |
 | Image reading and screen guidance | Screenshot command | Local image Q&A and one-shot permissioned screen guidance |
-| Desktop actions | App-specific commands and approval for consequential operations | Existing **Assistant** page remains available for these commands |
-| Live audiovisual computer use | No continuous screen-following mode | Skydive documents live screen and voice input, typed steering, on-screen annotations, and desktop input control. LEO has one-shot screen guidance, voice turns, and a global Windows stop shortcut. Continuous perception, visual annotations, arbitrary cross-app control, and automatic takeover on mouse movement remain outside this workspace. |
+| Desktop actions | App-specific commands and approval for consequential operations | Windows accessibility inspection, pointing, window focus, approved button and text actions, and supported scrolling |
+| Live audiovisual computer use | No continuous screen-following mode | LEO has one-shot screen guidance, control highlights, voice turns, and a global Windows stop shortcut. Continuous perception, freehand annotations, autonomous cross-app workflows, and automatic takeover on mouse movement remain outside this workspace. |
 | Image generation | No local generation runtime | No local Qwen image generation on the tested laptop. The Qwen diffusion model and supporting weights exceed its available memory. |
 
 References for the comparison are [ChatGPT Learn Skydive](https://learn.chatgpt.com/docs/features/skydive) and [OpenAI's Skydive announcement](https://openai.com/index/meet-skydive/). The references describe a macOS interface and a specialized model. They do not provide a reusable Windows or offline runtime. LEO's default is the existing `qwen2.5:1.5b` because the tested laptop has Windows 10 Education 22H2, an i7-6600U, 8 GB of installed RAM, and Intel HD 520 graphics. Local chat inference ran on the CPU. The optional [small Qwen vision model](https://ollama.com/library/qwen3.5:0.8b) adds about 1.3 GB of model files. See the [Qwen-Image model card](https://huggingface.co/Qwen/Qwen-Image) for generation hardware and runtime details.

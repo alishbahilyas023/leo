@@ -15,6 +15,7 @@ from desktop.activity import desktop_activity
 from desktop.session import DesktopSession
 from desktop.worker import Decision, Worker
 from desktop.workspace import Workspace
+from desktop.computer_control import ComputerControl
 from threading import Event
 
 from llm.ollama_client import OllamaError
@@ -80,7 +81,7 @@ class LeoWindow(QMainWindow):
         nav.addWidget(_label("LEO", "wordmark"))
         nav.addSpacing(16)
         self.nav_buttons = []
-        for index, name in enumerate(("Assistant", "Memory", "Integrations", "Settings", "Local chat")):
+        for index, name in enumerate(("Assistant", "Memory", "Integrations", "Settings", "Local chat", "Computer control")):
             button = _button(name, lambda checked=False, page=index: self._page(page), "nav")
             button.setCheckable(True)
             self.nav_buttons.append(button)
@@ -120,6 +121,8 @@ class LeoWindow(QMainWindow):
         self.pages.addWidget(settings)
         self.workspace = Workspace(self, workspace_store)
         self.pages.addWidget(self.workspace)
+        self.computer_control = ComputerControl(self)
+        self.pages.addWidget(self.computer_control)
         content.addWidget(self.pages, 1)
         footer = QHBoxLayout()
         self.status = _label("Ready", "muted")
@@ -722,7 +725,8 @@ class LeoWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self.workspace.cancel()
-        if self.worker is None and self.workspace.worker is None:
+        self.computer_control.cancel()
+        if self.worker is None and self.workspace.worker is None and self.computer_control.worker is None:
             self.playback.close()
             self.session.dual_stt.close()
             self.session.automation.close()

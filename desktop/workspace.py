@@ -441,7 +441,7 @@ class Workspace(QWidget):
         self.transcript.insertPlainText(text)
         self.transcript.ensureCursorVisible()
 
-    def _record(self):
+    def _record(self, *, target=None, status=None):
         if self.owner.worker is not None:
             self.status.setText("Stop the Assistant operation before using the workspace microphone.")
             return
@@ -466,11 +466,16 @@ class Workspace(QWidget):
             return transcript
 
         def ready(transcript):
-            self.prompt.setText(transcript)
-            self.prompt.setFocus()
+            entry = target if target is not None else self.prompt
+            entry.setText(transcript)
+            entry.setFocus()
             self.status.setText("Review your transcription, then send it")
 
         self._run("Listening · release to transcribe", job, ready, operation="recording")
+        if status is not None and self.using_microphone:
+            status.setText(self.status.text())
+            self.worker.update.connect(lambda key, text: status.setText(text) if key == "status" else None)
+            self.worker.finished.connect(lambda: status.setText(self.status.text()))
 
     def _release(self):
         if self.using_microphone and self.worker is not None:

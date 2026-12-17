@@ -29,7 +29,11 @@ def main(argv: list[str] | None = None) -> int:
     application.setStyle("Fusion")
     application.setStyleSheet(Path(__file__).with_name("theme.qss").read_text(encoding="utf-8"))
     window = LeoWindow(DesktopSession(client))
-    shortcut = StopShortcut(application, window.workspace.cancel)
+    def stop():
+        window.workspace.cancel()
+        window.computer_control.cancel()
+
+    shortcut = StopShortcut(application, stop)
     window.workspace.stop.setToolTip("Esc or Ctrl+Alt+F10 to stop" if shortcut.enabled else "Esc to stop in Local chat")
     window.open_workspace()
     window.show()

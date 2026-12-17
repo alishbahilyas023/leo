@@ -68,6 +68,20 @@ class GuiTests(unittest.TestCase):
         self.wait_until(lambda: self.window.worker is None)
         self.assertIn("The result.", self.window.history.toPlainText())
 
+    def test_computer_control_declined_action_does_not_reach_windows(self):
+        from PySide6.QtWidgets import QMessageBox
+        from tools.window_accessibility import Control
+
+        page = self.window.computer_control
+        page.targets.addItem("Local test window", (10, 20, "Local test window"))
+        page.window = page.targets.currentData()
+        page.controls = [Control((1, 2), "Submit form", "button", (0, 0, 10, 10))]
+        with patch("desktop.computer_control.QMessageBox.exec", return_value=QMessageBox.StandardButton.No), \
+                patch("desktop.computer_control.run") as native:
+            page.submit("click 1")
+        native.assert_not_called()
+        self.assertIsNone(page.worker)
+
     def test_badge_animates_for_a_whatsapp_pulse_and_stops_when_it_expires(self):
         with TemporaryDirectory() as folder:
             badge = LeoBadge()
