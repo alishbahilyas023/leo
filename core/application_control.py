@@ -22,7 +22,7 @@ LEGACY_REMOTE = {
     "help", "application", "website", "project_folder", "system_info",
     "youtube_video", "linkedin_jobs", "linkedin_job", "linkedin_people",
 }
-LOCAL_APPS = {"notepad", "file explorer", "vs code", "paint", "word", "excel", "powerpoint"}
+LOCAL_APPS = {"notepad", "file explorer", "vs code", "paint", "task manager", "word", "excel", "powerpoint"}
 ACTION_LANGUAGE = re.compile(
     r"\b(?:open|launch|start|bring up|show|display|navigate|go to|search|find|look up|play|pause|resume|volume|close|switch|"
     r"minimize|maximize|focus|create|write|save|read|edit|rename|copy|move|organize|run|click|delete|"

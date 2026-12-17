@@ -7,6 +7,7 @@ import sys
 from PySide6.QtCore import QRect, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QComboBox, QFrame, QHBoxLayout, QLineEdit, QListWidget, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
 
+from core.intent_router import windows_utility_request
 from desktop.activity import desktop_activity
 from desktop.worker import Worker
 from desktop.workspace import button, label
@@ -101,15 +102,18 @@ class ComputerControl(QWidget):
     def submit(self, command=None):
         if self.worker is not None or getattr(self, "decision", None):
             return
-        window = self.targets.currentData()
-        if not window:
-            self.status.setText("Find and select a target window first.")
-            return
         command = self.prompt.text().strip() if not isinstance(command, str) else command.strip()
         if not command:
             return
+        launch = windows_utility_request(command)
+        window = self.targets.currentData()
+        if not window and not launch:
+            self.status.setText("Find and select a target window first.")
+            return
         expected, value, target = None, "", None
-        if command.lower() in {"focus", "inspect"}:
+        if launch:
+            operation = "launch"
+        elif command.lower() in {"focus", "inspect"}:
             operation = command.lower()
             if operation == "inspect" and window != self.window:
                 if not self.approve("Read window", f"Read accessible labels in this window?\n{window[2]}"):
@@ -137,7 +141,9 @@ class ComputerControl(QWidget):
 
         def job(worker):
             with desktop_activity():
-                if operation == "ask":
+                if operation == "launch":
+                    result.append(self.owner.session.respond(command, worker.confirm, cancel=worker.stop))
+                elif operation == "ask":
                     result.append(self.ask(window, value, worker.stop))
                 elif target is not None and expected is None:
                     controls = run(window, "inspect", None, "", worker.stop)
@@ -181,6 +187,8 @@ class ComputerControl(QWidget):
                     self.status.setText(f"Read {len(self.controls)} accessible controls.")
                 elif operation == "point":
                     self.point(result[0])
+                elif operation == "launch":
+                    self.status.setText(result[0])
                 elif operation == "ask":
                     self.answer.setPlainText(result[0])
                     self.answer.show()
@@ -195,7 +203,7 @@ class ComputerControl(QWidget):
                 self.owner.close()
 
         worker.finished.connect(done)
-        self.status.setText("Reading window…" if operation == "inspect" else "Working in selected window…")
+        self.status.setText({"inspect": "Reading window…", "launch": "Opening app…"}.get(operation, "Working in selected window…"))
         self._enable()
         worker.start()
 

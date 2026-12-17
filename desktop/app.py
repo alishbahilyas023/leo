@@ -15,7 +15,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--active-window", type=int, nargs=2, metavar=("HANDLE", "PID"), help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
-        client = OllamaClient(args.model)
+        client = OllamaClient(args.model, keep_alive="5m")
         from PySide6.QtGui import QIcon
         from PySide6.QtWidgets import QApplication
         from desktop.brain import brain_pixmap

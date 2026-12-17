@@ -5,9 +5,13 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from time import monotonic, sleep
 
 from security.permissions import PROJECT, ToolError
-from tools.windows_control import show_word_window
+from tools.windows_control import show_app_window, show_word_window
+
+
+WINDOWS_UTILITIES = {"task manager": ("Task Manager", "Taskmgr.exe"), "paint": ("Paint", "mspaint.exe")}
 
 
 def approved_applications() -> dict[str, tuple[Path, ...]]:
@@ -29,6 +33,7 @@ def approved_applications() -> dict[str, tuple[Path, ...]]:
     return {
         **office,
         "paint": (system / "System32" / "mspaint.exe",),
+        "task manager": (system / "System32" / "Taskmgr.exe",),
         "notepad": (system / "System32" / "notepad.exe",),
         "file explorer": (system / "explorer.exe",),
         "vs code": tuple(
@@ -45,6 +50,20 @@ def open_application(name: str, path: Path | None = None) -> str:
     executable = next((path for path in paths if path.is_absolute() and path.is_file()), None)
     if executable is None:
         raise ToolError(f"{name} was not found at an approved install location.")
+    if name in WINDOWS_UTILITIES and path is None:
+        label, process_name = WINDOWS_UTILITIES[name]
+        if show_app_window(process_name):
+            return f"{label} is open."
+        try:
+            os.startfile(executable)
+        except OSError as exc:
+            raise ToolError(f"Windows couldn't launch {label}. {exc.strerror or exc}") from exc
+        deadline = monotonic() + 6
+        while monotonic() < deadline:
+            if show_app_window(process_name):
+                return f"{label} is open."
+            sleep(0.1)
+        raise ToolError(f"Windows accepted the {label} launch, but LEO couldn't find its window.")
     if name == "word" and path is None and show_word_window():
         return "Brought Word forward."
     arguments = [str(executable)]

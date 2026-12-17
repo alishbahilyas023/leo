@@ -13,6 +13,7 @@ from tools.system_info import system_info
 HELP = (
     'Desktop commands\n'
     '  Open VS Code, Notepad, File Explorer, GitHub, LinkedIn or YouTube\n'
+    '  Open Task Manager or Paint\n'
     '  Open my project folder\n'
     '  Open Chrome, search Google for TOPIC, open a new tab or switch to tab NUMBER\n'
     '  Search YouTube for TITLE, play the first video, pause YouTube or set YouTube volume to 30\n'

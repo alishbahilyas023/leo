@@ -16,6 +16,23 @@ class ToolRequest:
 
 
 _APPS = {"vscode": "vs code", "visual studio code": "vs code", "explorer": "file explorer"}
+_WINDOWS_UTILITY = re.compile(
+    r"(?:(?:hey\s+)?leo(?:\s*[,!:]\s*|\s+))?(?:(?:can|could|would)\s+(?:you|u)\s+)?(?:please\s+)?"
+    r"(?:open(?:\s+up)?|start|launch|show(?:\s+me)?|bring\s+up)\s+"
+    r"(?:(?:the|a|my)\s+)?(?P<app>task\s*manager|taskmgr|(?:(?:ms|microsoft)\s+)?paints?)"
+    r"(?:\s+app)?(?:\s+for\s+me)?(?:\s+please)?[.?!]*", re.I,
+)
+
+
+def windows_utility_request(text: str) -> ToolRequest | None:
+    """Recognize direct requests for the verified Windows launchers."""
+    match = _WINDOWS_UTILITY.fullmatch(" ".join(text.split()))
+    if match:
+        name = "task manager" if match["app"].lower().startswith("task") else "paint"
+        return ToolRequest("application", name)
+    return None
+
+
 _METRICS = {
     "battery": {"battery", "battery percentage", "battery status"},
     "storage": {"storage", "available storage", "disk space", "free disk space"},
@@ -47,6 +64,8 @@ def linkedin_people_request(command: str) -> ToolRequest | None:
 
 def route(text: str) -> ToolRequest | None:
     """Return an approved request, or leave ordinary text with the chat model."""
+    if request := windows_utility_request(text):
+        return request
     text = re.sub(r"^(?:hey\s+)?leo(?:\s*[,!:]\s*|\s+)", "", text.strip(), flags=re.I)
     text = text.strip().rstrip(".?!").strip()
     text = re.sub(r"^(?:(?:can|could|would) you (?:please )?|please )", "", text, flags=re.I)

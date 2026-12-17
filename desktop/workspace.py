@@ -13,6 +13,8 @@ from PySide6.QtWidgets import (
     QPushButton, QVBoxLayout, QWidget,
 )
 
+from core.intent_router import windows_utility_request
+from desktop.activity import desktop_activity
 from desktop.worker import Worker
 from desktop.workspace_chat import MAX_INSTRUCTIONS, MAX_PROMPT, VISION_MODEL, ask
 from desktop.workspace_files import read_attachment
@@ -370,7 +372,19 @@ class Workspace(QWidget):
                 self.prompt.clear()
                 self.status.setText("Follow-up queued · Stop clears it")
         elif prompt and self.worker is None and not self.capture.isActive():
+            self._send_prompt(prompt)
+
+    def _send_prompt(self, prompt):
+        if not windows_utility_request(prompt):
             self._answer(prompt, len(self.turns))
+            return
+
+        def launch(worker):
+            with desktop_activity():
+                return self.owner.session.respond(prompt, worker.confirm, cancel=worker.stop)
+
+        self.prompt.clear()
+        self._run("Opening app…", launch, self.status.setText)
 
     def _edit(self):
         position = self.turn_picker.currentIndex()
@@ -550,7 +564,7 @@ class Workspace(QWidget):
             self.owner.close()
         elif succeeded and queued:
             draft = self.prompt.text()
-            self._answer(queued, len(self.turns))
+            self._send_prompt(queued)
             self.prompt.setText(draft)
 
     def cancel(self):

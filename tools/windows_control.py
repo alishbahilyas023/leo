@@ -9,6 +9,7 @@ from ctypes import wintypes
 from time import monotonic, sleep
 
 from security.permissions import ToolError
+from tools.window_accessibility import windows
 
 SETTINGS = {
     "display": "ms-settings:display",
@@ -16,6 +17,28 @@ SETTINGS = {
     "wifi": "ms-settings:network-wifi",
     "bluetooth": "ms-settings:bluetooth",
 }
+
+
+def show_app_window(process_name: str) -> bool:
+    """Find a visible window owned by the requested process and try to raise it."""
+    if sys.platform != "win32":
+        return False
+    import psutil
+
+    user = ctypes.windll.user32
+    user.IsIconic.argtypes = user.SetForegroundWindow.argtypes = (wintypes.HWND,)
+    user.ShowWindowAsync.argtypes = wintypes.HWND, ctypes.c_int
+    for handle, pid, _ in windows():
+        try:
+            matches = psutil.Process(pid).name().casefold() == process_name.casefold()
+        except psutil.Error:
+            continue
+        if matches:
+            if user.IsIconic(handle):
+                user.ShowWindowAsync(handle, 9)  # SW_RESTORE
+            user.SetForegroundWindow(handle)
+            return True
+    return False
 
 
 @contextmanager

@@ -95,6 +95,27 @@ class GuiTests(unittest.TestCase):
         self.assertIn("Search (button)", self.client.stream_chat.call_args.args[0][-1]["content"])
         self.assertEqual(page.answer.toPlainText(), "Use the Search button.")
 
+    def test_windows_utility_requests_bypass_chat_in_each_desktop_page(self):
+        control = self.window.computer_control
+        workspace = self.window.workspace
+        with patch("core.tool_registry.open_application", side_effect=lambda name: f"Opened {name}.") as launch, \
+                patch.object(self.session.memory, "record_task"):
+            control.submit("Open a task manager")
+            self.wait_until(lambda: control.worker is None)
+            self.assertEqual(control.status.text(), "Opened task manager.")
+
+            workspace.prompt.setText("Open paints")
+            workspace._submit()
+            self.wait_until(lambda: workspace.worker is None)
+            self.assertEqual(workspace.status.text(), "Opened paint.")
+
+            self.window.command("Could you please launch Task Manager?")
+            self.wait_until(lambda: self.window.worker is None)
+            self.assertIn("Opened task manager.", self.window.history.toPlainText())
+        self.assertEqual([call.args[0] for call in launch.call_args_list], ["task manager", "paint", "task manager"])
+        self.client.chat.assert_not_called()
+        self.client.stream_chat.assert_not_called()
+
     def test_named_control_requires_approval_and_uses_the_inspected_control(self):
         from tools.window_accessibility import Control
 

@@ -18,7 +18,7 @@ def ask(model, prompt, history, instructions, preferences, attachments, screen, 
     """Stream a reply or answer from locally retrieved source passages."""
     if len(prompt) > MAX_PROMPT:
         raise ToolError(f"Messages can be up to {MAX_PROMPT} characters. Attach longer text as a file.")
-    client = OllamaClient(model, keep_alive="1m")
+    client = OllamaClient(model, keep_alive="5m")
     client.check_model()
     image = screen or next((file.image for file in attachments if file.image), b"")
     if image and "vision" not in client.capabilities():
@@ -29,7 +29,7 @@ def ask(model, prompt, history, instructions, preferences, attachments, screen, 
     if documents and not passages and not image and not cancel.is_set():
         return Turn(prompt, "I found no matching passages. Try terms that appear in the document, or turn off Use documents.", model)
 
-    system = "You are LEO, a local assistant. Reply clearly and concisely."
+    system = "You are LEO, a local assistant. Reply clearly and concisely. You can explain actions here. Only report actions as completed when given a tool result."
     if instructions:
         system += "\nUser's reusable instructions: " + instructions
     if preferences:
