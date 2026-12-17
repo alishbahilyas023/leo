@@ -1,5 +1,6 @@
 """Launch predefined Windows applications and the project folder."""
 
+import json
 import os
 import re
 import subprocess
@@ -92,6 +93,42 @@ def open_project_folder() -> str:
     return f"Requested Explorer to open {PROJECT}."
 
 
+def open_installed_application(name: str) -> str:
+    """Resolve an exact Start menu name in the current Windows account."""
+    if not name or len(name) > 120 or not name.isprintable() or re.search(r"[/\\:<>|*?]", name):
+        raise ToolError("Use the app name shown in Windows Start, for example Open Calculator.")
+    if sys.platform != "win32":
+        raise ToolError("Opening installed apps requires Windows.")
+    command = (
+        "$ErrorActionPreference = 'Stop'; "
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
+        "ConvertTo-Json -Compress -InputObject @(Get-StartApps | Select-Object Name,AppID)"
+    )
+    try:
+        apps = json.loads(start_apps(command, encoding="utf-8"))
+    except (OSError, subprocess.SubprocessError, UnicodeError, ValueError) as exc:
+        raise ToolError("Windows couldn't read the Start menu app list. Try again on the laptop.") from exc
+    target_name = name.casefold()
+    shortened = re.sub(r"^(?:a|an|my)\s+", "", target_name).removesuffix(" app")
+    for target in dict.fromkeys((target_name, shortened)):
+        matches = {app["AppID"]: app["Name"] for app in apps if app["Name"].casefold() == target}
+        if matches:
+            break
+    if not matches:
+        raise ToolError(f'Windows Start has no app named "{name}". Send the exact name shown in Start.')
+    if len(matches) != 1:
+        raise ToolError(f'Windows lists multiple apps named "{name}". Choose the app on your laptop.')
+    app_id, label = next(iter(matches.items()))
+    # Accept registered shell identifiers, including Windows' known-folder-relative app IDs.
+    if not re.fullmatch(r"(?:\{[0-9a-fA-F-]{36}\}\\)?[\w. !{}()\-]+(?:\\[\w. ()\-]+)*", app_id) or ".." in app_id.split("\\"):
+        raise ToolError(f"Windows supplied an unsupported launch identifier for {label}.")
+    try:
+        os.startfile(f"shell:AppsFolder\\{app_id}")
+    except OSError as exc:
+        raise ToolError(f"Windows couldn't launch {label}. {exc.strerror or exc}") from exc
+    return f"Windows accepted the request to open {label} on your laptop."
+
+
 def open_chatgpt_app(_):
     return open_start_app(
         "ChatGPT", "'ChatGPT','ChatGPT Classic'",
@@ -107,23 +144,27 @@ def open_start_app(name, start_names, approved_id):
     """Launch a registered, publisher-checked app through Windows AppsFolder."""
     if sys.platform != "win32":
         raise ToolError(f"The {name} Windows app can only be opened on Windows.")
-    windows = Path(os.environ.get("SystemRoot", r"C:\Windows"))
-    powershell = windows / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
     command = (
         f"Get-StartApps | Where-Object {{ $_.Name -in {start_names} }} | "
         "Sort-Object Name | ForEach-Object AppID"
     )
     try:
-        result = subprocess.run(
-            [str(powershell), "-NoProfile", "-NonInteractive", "-Command", command],
-            capture_output=True, text=True, check=True, timeout=8,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-        )
+        result = start_apps(command)
     except (OSError, subprocess.SubprocessError) as exc:
         raise ToolError(f"Windows couldn't check the installed {name} app.") from exc
-    app_id = next((line for entry in result.stdout.splitlines()
+    app_id = next((line for entry in result.splitlines()
                    if re.fullmatch(approved_id, line := entry.strip(), re.I)), None)
     if app_id is None:
         raise ToolError(f"Windows doesn't have a registered {name} desktop app. Install {name} and try again.")
     os.startfile(f"shell:AppsFolder\\{app_id}")
     return f"Requested the {name} Windows app to open."
+
+
+def start_apps(command: str, *, encoding=None) -> str:
+    system = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+    powershell = system / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    return subprocess.run(
+        [str(powershell), "-NoProfile", "-NonInteractive", "-Command", command],
+        capture_output=True, text=True, encoding=encoding, check=True, timeout=8,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    ).stdout

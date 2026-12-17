@@ -47,6 +47,27 @@ class WhatsAppTests(unittest.TestCase):
             change.assert_called_once_with(30)
             self.assertIn("No pending", service.text(command))
 
+    def test_installed_app_launch_uses_a_unique_start_menu_name(self):
+        client = Mock()
+        service = WhatsAppAssistant(client)
+        with (patch("tools.app_launcher.sys.platform", "win32"),
+              patch("tools.app_launcher.start_apps", return_value="[]") as list_apps,
+              patch("tools.app_launcher.os.startfile", create=True) as shell,
+              patch("core.task_executor.audit")):
+            self.assertIn("no app named", service.text("Open Example Notes"))
+            list_apps.return_value = json.dumps([{"Name": "Example Notes", "AppID": "Example.Notes_123!App"}])
+            self.assertIn("open Example Notes", service.reply("LEO, open my Example Notes app", voice=True))
+            shell.assert_called_once_with(r"shell:AppsFolder\Example.Notes_123!App")
+            shell.reset_mock()
+            list_apps.return_value = json.dumps([
+                {"Name": "Example Notes", "AppID": "Example.Notes_123!App"},
+                {"Name": "Example Notes", "AppID": "Example.Notes_456!App"},
+            ])
+            self.assertIn("multiple apps", service.text("Open Example Notes"))
+            self.assertIn("outside the approved list", service.text("Open cmd.exe"))
+            shell.assert_not_called()
+        client.chat.assert_not_called()
+
     def test_account_commands_require_text_and_explicit_email_confirmation(self):
         service = WhatsAppAssistant(Mock())
         preview = "To: example@example.com\n\nThank you.\n\nSend this exact reply through Gmail?"

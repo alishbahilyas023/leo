@@ -36,6 +36,8 @@ Reopen the image if the QR refreshes in the terminal. LEO removes the image once
 
 Keep the bridge running in your signed-in Windows session. Text or say “Open YouTube” in **Message yourself**. LEO requests a new Chrome window if Chrome is installed, then uses Edge or the default browser if needed. Send `/desktop` for the supported apps, sites, project folder and system information. Screenshots and file searches require LEO's local interface. Shell commands are unavailable.
 
+To launch an installed Windows app, text or say `Open` followed by its Start menu name, such as `Open Calculator`, `Open Paint`, or `Open Task Manager`. LEO looks up the current Start menu on each request, so newly installed apps work as soon as Windows lists them there.
+
 ## YouTube, LinkedIn, GitHub and Gmail
 
 - Say or type “Open YouTube and play TITLE by ARTIST” or “Play TITLE on YouTube.” LEO searches and starts a matching video in its Chrome window. If it cannot find a clear match, include the artist or channel. Use “Search YouTube for TITLE” to browse results without starting playback, or paste a video link after `Play` to play that video directly.
@@ -75,4 +77,4 @@ When no folders are selected, Office lookup commands search Downloads, Documents
 
 Baileys connects to WhatsApp as the linked device. It sends each accepted message to LEO over a private, authenticated HTTP webhook on `127.0.0.1` with a different token and ephemeral port on each launch. Qwen, Whisper, and Windows voice synthesis run locally. Your messages and replies travel through WhatsApp. The bridge keeps recent conversation context in memory, and audio conversion uses memory. Voice-note replies use mono Ogg Opus with WhatsApp's push-to-talk flag.
 
-The bridge filters by both the linked account and the exact self-chat address. Its local replay journal and reply IDs prevent echoes and duplicate deliveries from generating new replies. WhatsApp desktop actions use a fixed list and are routed directly from your text or transcript. For a failed request, check the bridge terminal and resend the request after addressing the reported issue.
+The bridge filters by both the linked account and the exact self-chat address. Its local replay journal and reply IDs prevent echoes and duplicate deliveries from generating new replies. App launches use the Windows Start menu and other desktop actions use the registered tools. For a failed request, check the bridge terminal and resend the request after addressing the reported issue.

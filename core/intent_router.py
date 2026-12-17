@@ -68,7 +68,7 @@ def route(text: str) -> ToolRequest | None:
         return request
     text = re.sub(r"^(?:hey\s+)?leo(?:\s*[,!:]\s*|\s+)", "", text.strip(), flags=re.I)
     text = text.strip().rstrip(".?!").strip()
-    text = re.sub(r"^(?:(?:can|could|would) you (?:please )?|please )", "", text, flags=re.I)
+    text = re.sub(r"^(?:(?:can|could|would) (?:you|u) (?:please )?|please )", "", text, flags=re.I)
     normalized = " ".join(text.lower().split())
     if normalized == "/desktop":
         return ToolRequest("help")
@@ -93,8 +93,9 @@ def route(text: str) -> ToolRequest | None:
     match = re.fullmatch(r"open linkedin job\s+([0-9]+)", text, re.I)
     if match:
         return ToolRequest("linkedin_job", match[1])
-    if normalized.startswith("open "):
-        target = normalized.removeprefix("open ").removeprefix("the ")
+    launch = re.fullmatch(r"(?:open(?: up)?|launch|start) (.+)", normalized)
+    if launch:
+        target = launch[1].removeprefix("the ").removesuffix(" for me").strip('"“”')
         target = {"theyoutube": "youtube", "you tube": "youtube"}.get(target, target)
         if target in {"my project folder", "project folder", "leo folder"}:
             return ToolRequest("project_folder")

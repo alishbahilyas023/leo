@@ -11,7 +11,7 @@ from core.tool_registry import Tool, build_registry
 from llm.ollama_client import OllamaError
 from security.permissions import ToolError
 from tools.browser import VIDEO_ID, claude_search, youtube_link_id
-from tools.app_launcher import open_chatgpt_app, open_claude_app
+from tools.app_launcher import open_chatgpt_app, open_claude_app, open_installed_application
 from tools.browser_session import ChromeSession, number
 from tools.file_manager import search_files
 from tools.office import OfficeFiles
@@ -136,6 +136,9 @@ class ApplicationControl:
         for operation in ("focus", "minimize", "maximize"):
             add(f"windows.{operation}", ("title",), f"{operation.title()} one named window",
                 lambda args, operation=operation: control_window(operation, args))
+        if phone_control:
+            add("windows.app_launch", ("name",), "Open a Windows Start menu app by name",
+                lambda args: open_installed_application(args["name"]))
         if remote:
             return {name: tool for name, tool in registry.items()
                     if name in LEGACY_REMOTE or tool.remote or (phone_control and tool.parameters is not None)}
@@ -160,12 +163,12 @@ class ApplicationControl:
             return fixed
         exact = route(text)
         if exact and not COMPOUND.search(strip_prefix(text)):
-            if exact.name == "help":
-                return [exact]
             if exact.name != "application" or exact.argument in LOCAL_APPS:
                 return [exact]
-            if isinstance(exact.argument, str) and exact.argument.endswith((".exe", ".bat", ".cmd", ".ps1")):
+            if exact.name == "application" and isinstance(exact.argument, str) and exact.argument.endswith((".exe", ".bat", ".cmd", ".ps1")):
                 raise ToolError("That executable is outside the approved list.")
+            if "windows.app_launch" in registry:
+                return [ToolRequest("windows.app_launch", {"name": exact.argument})]
         if UNSUPPORTED.match(command):
             return "That desktop action is unavailable. Enter /desktop for supported actions."
         if not ACTION_LANGUAGE.match(command):
@@ -309,7 +312,8 @@ def planner_actions(text: str, registry: dict[str, Tool]) -> dict[str, Tool]:
         if re.search(pattern, text, re.I):
             apps.update(group)
     return {name: tool for name, tool in registry.items()
-            if tool.parameters is not None and (not apps or name.split(".", 1)[0] in apps)}
+            if tool.parameters is not None and name != "windows.app_launch"
+            and (not apps or name.split(".", 1)[0] in apps)}
 
 
 def youtube_play_request(text: str) -> ToolRequest | None:
