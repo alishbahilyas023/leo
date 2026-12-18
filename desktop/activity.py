@@ -16,16 +16,16 @@ def activity_directory() -> Path | None:
 
 
 def is_leo_active(directory: Path | None) -> bool:
+    return any(pulse_active(directory, name) for name in ("desktop.pulse", "whatsapp.pulse"))
+
+
+def pulse_active(directory: Path | None, name: str) -> bool:
     if directory is None:
         return False
-    now = time()
-    for name in ("desktop.pulse", "whatsapp.pulse"):
-        try:
-            if 0 <= now - (directory / name).stat().st_mtime < PULSE_LIFETIME:
-                return True
-        except OSError:
-            continue
-    return False
+    try:
+        return 0 <= time() - (directory / name).stat().st_mtime < PULSE_LIFETIME
+    except OSError:
+        return False
 
 
 @contextmanager

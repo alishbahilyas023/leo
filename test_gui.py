@@ -29,6 +29,7 @@ class GuiTests(unittest.TestCase):
 
     def setUp(self):
         self.enterContext(patch("desktop.activity.activity_directory", return_value=None))
+        self.enterContext(patch("desktop.updates.load", return_value=None))
         self.enterContext(patch("desktop.window.SileroStream"))
         self.enterContext(patch("desktop.window.Microphone.status"))
         self.enterContext(patch("desktop.window.VoiceTiming.log"))
@@ -132,6 +133,28 @@ class GuiTests(unittest.TestCase):
             self.wait_until(lambda: page.worker is None)
         self.assertIn("Save draft", approve.call_args.args[1])
         self.assertEqual(native.call_args.args[:3], (window, "click", control))
+
+    def test_notification_previews_and_refresh_lifecycle(self):
+        dashboard = self.window.dashboard
+        mail, github = dashboard.feeds
+        self.window.open_dashboard()
+        self.wait_until(lambda: all(feed.pending is None for feed in dashboard.feeds))
+        self.assertEqual(mail.state.text(), "NOT CONNECTED")
+        self.assertTrue(dashboard.poll.isActive())
+        with patch("desktop.updates.load", return_value="test"), \
+                patch("desktop.updates.access_token", return_value="read"), \
+                patch("desktop.updates.list_messages", return_value=[
+                    ("123", "Ada <ada@example.org>", "<b>Meeting</b>", "")
+                ]) as messages, patch("desktop.updates.github_get", return_value=[
+                    {"repository": {"full_name": "org/project"}, "subject": {"title": "Review"}}
+                ]):
+            dashboard.refresh_feeds()
+            self.wait_until(lambda: all(feed.pending is None for feed in dashboard.feeds))
+            messages.assert_called_once_with("is:unread", "read")
+            self.assertIn("<b>Meeting</b>", mail.body.toPlainText())
+            self.assertIn("org/project", github.body.toPlainText())
+        self.window.open_workspace()
+        self.assertFalse(dashboard.poll.isActive())
 
     def test_dashboard_brain_tracks_activity_only_while_visible(self):
         self.window.open_dashboard()

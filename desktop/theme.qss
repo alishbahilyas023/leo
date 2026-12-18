@@ -99,3 +99,7 @@ QComboBox QAbstractItemView { background: #142437; selection-background-color: #
 QScrollBar:vertical { background: #101c2b; width: 9px; margin: 0; }
 QScrollBar::handle:vertical { background: #35526b; min-height: 24px; border-radius: 4px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QLabel#hudClock { font-family: "Consolas"; font-size: 16px; color: #77edff; }
+QLabel#feedState { font-family: "Consolas"; font-size: 11px; color: #ffc578; }
+QTextEdit#feedBody { background: #051320; border: none; border-left: 2px solid #1ca3c4; padding: 4px; color: #d1e9f9; }
+QFrame#dashboardPanel { border-top: 2px solid #207e98; }

@@ -235,7 +235,7 @@ class LeoWindow(QMainWindow):
 
     def _integrations(self) -> QWidget:
         page, layout = self._page_layout(
-            "Integrations", "Optional internet features. Connect GitHub or Gmail in the terminal before use."
+            "Integrations", "Connect in the terminal using python -m integrations.setup github-notifications\nor python -m integrations.setup gmail-read CLIENT_JSON"
         )
         row = QHBoxLayout()
         for label, command in (

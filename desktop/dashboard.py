@@ -1,15 +1,16 @@
 """LEO's home screen and local system readings."""
 
-
+from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer
-from desktop.brain import BrainDisplay
 from PySide6.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QLabel, QProgressBar, QPushButton,
     QVBoxLayout, QWidget,
 )
 
-from desktop.activity import activity_directory, is_leo_active
+from desktop.activity import activity_directory, is_leo_active, pulse_active
+from desktop.brain import BrainDisplay
+from desktop.updates import Feed
 
 
 def _label(text, style):
@@ -29,26 +30,47 @@ class Dashboard(QWidget):
         self.sampler = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 2, 3, 6)
-        layout.setSpacing(16)
+        layout.setSpacing(7)
 
-        title = _label("Command center", "dashboardTitle")
-        layout.addWidget(title)
+        header = QHBoxLayout()
+        header.addWidget(_label("Command center", "dashboardTitle"))
+        header.addStretch()
+        self.clock = _label("", "hudClock")
+        self.clock.setWordWrap(False)
+        header.addWidget(self.clock)
+        layout.addLayout(header)
         self.main_grid = QGridLayout()
         self.main_grid.setSpacing(14)
         self.hero = self._hero()
         self.health = self._health()
         layout.addLayout(self.main_grid)
 
-        layout.addWidget(_label("Quick access", "section"))
+        toolbar = QHBoxLayout()
+        toolbar.addWidget(_label("Updates", "section"))
+        toolbar.addStretch()
+        toolbar.addWidget(_label("Auto-refresh  /  2 min", "dashboardCopy"))
+        refresh = QPushButton("Refresh", objectName="dashboardLink")
+        refresh.clicked.connect(self.refresh_feeds)
+        toolbar.addWidget(refresh)
+        layout.addLayout(toolbar)
+        self.feeds = (
+            Feed("gmail-read", "GMAIL  /  UNREAD", lambda: owner._page(2)),
+            Feed("github-notifications", "GITHUB  /  ALERTS", lambda: owner._page(2)),
+        )
+        self.feed_grid = QGridLayout()
+        self.feed_grid.setSpacing(12)
+        layout.addLayout(self.feed_grid)
+        self.poll = QTimer(self, interval=120000)
+        self.poll.timeout.connect(self.refresh_feeds)
         self.shortcuts = QGridLayout()
         self.shortcuts.setSpacing(12)
         self.cards = (
             self._card("Computer control", "Inspect a window, point to controls, or run a command.",
-                       "Open controls", lambda: owner.open_page(owner.computer_control)),
+                       lambda: owner.open_page(owner.computer_control)),
             self._card("Memory", "Review saved preferences and conversations.",
-                       "View memory", lambda: owner._page(1)),
+                       lambda: owner._page(1)),
             self._card("Integrations", "Open tools for GitHub and Gmail.",
-                       "View integrations", lambda: owner._page(2)),
+                       lambda: owner._page(2)),
         )
         layout.addLayout(self.shortcuts)
         layout.addStretch()
@@ -58,7 +80,7 @@ class Dashboard(QWidget):
     def _hero(self):
         panel = QFrame(objectName="dashboardHero")
         copy = QVBoxLayout(panel)
-        copy.setContentsMargins(16, 16, 16, 18)
+        copy.setContentsMargins(16, 10, 16, 10)
         copy.setSpacing(6)
         self.signal = _label("LEO  /  STANDBY", "dashboardKicker")
         copy.addWidget(self.signal, alignment=Qt.AlignmentFlag.AlignCenter)
@@ -89,7 +111,7 @@ class Dashboard(QWidget):
         panel = QFrame(objectName="dashboardPanel")
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(18, 17, 18, 16)
-        layout.setSpacing(10)
+        layout.setSpacing(7)
         layout.addWidget(_label("SYSTEM HEALTH", "dashboardKicker"))
         self.meters = []
         for name in ("CPU load", "Memory use"):
@@ -105,21 +127,22 @@ class Dashboard(QWidget):
             layout.addWidget(bar)
             self.meters.append((bar, value))
         layout.addStretch()
+        layout.addWidget(_label("WHATSAPP", "dashboardKicker"))
+        self.whatsapp = _label("", "dashboardCopy")
+        layout.addWidget(self.whatsapp)
+        layout.addWidget(_label("ASSISTANT", "dashboardKicker"))
         self.activity = _label("No active requests", "dashboardCopy")
         layout.addWidget(self.activity)
         return panel
 
-    def _card(self, title, description, action, callback):
-        panel = QFrame(objectName="dashboardPanel")
+    def _card(self, title, description, callback):
+        panel = QFrame()
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(16, 15, 16, 15)
-        layout.setSpacing(7)
-        layout.addWidget(_label(title, "dashboardCardTitle"))
-        layout.addWidget(_label(description, "dashboardCopy"))
-        layout.addStretch()
-        button = QPushButton(action, objectName="dashboardLink")
+        layout.setContentsMargins(0, 0, 0, 0)
+        button = QPushButton(title, objectName="dashboardLink")
+        button.setToolTip(description)
         button.clicked.connect(callback)
-        layout.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(button)
         return panel
 
     def _arrange(self, stacked):
@@ -130,13 +153,16 @@ class Dashboard(QWidget):
         self.main_grid.addWidget(self.health, 1 if stacked else 0, 0 if stacked else 1)
         self.main_grid.setColumnStretch(0, 2)
         self.main_grid.setColumnStretch(1, 0 if stacked else 1)
+        for index, feed in enumerate(self.feeds):
+            self.feed_grid.addWidget(feed, index if stacked else 0, 0 if stacked else index)
+            self.feed_grid.setColumnStretch(index, 0 if stacked else 1)
         for index, card in enumerate(self.cards):
             self.shortcuts.addWidget(card, index if stacked else 0, 0 if stacked else index)
             self.shortcuts.setColumnStretch(index, 0 if stacked else 1)
 
     def resizeEvent(self, event):
         width = event.size().width()
-        self._arrange(width < 660)
+        self._arrange(width < 715)
 
         super().resizeEvent(event)
 
@@ -149,16 +175,26 @@ class Dashboard(QWidget):
             else:
                 self.sampler = psutil
                 psutil.cpu_percent(interval=None)
-        self._sync_activity()
+        self._refresh()
+        self.refresh_feeds()
+        self.poll.start()
         self.samples.start()
         super().showEvent(event)
 
     def hideEvent(self, event):
+        self.poll.stop()
         self.samples.stop()
         self.emblem.set_active(False)
         super().hideEvent(event)
 
+    def refresh_feeds(self):
+        for feed in self.feeds:
+            feed.refresh()
+
     def _refresh(self):
+        self.clock.setText(datetime.now().strftime("%a  %d %b   /   %H:%M:%S").upper())
+        active = pulse_active(self.activity_path, "whatsapp.pulse")
+        self.whatsapp.setText("Handling a request" if active else "No recent activity")
         if self.sampler is not None:
             try:
                 readings = self.sampler.cpu_percent(interval=None), self.sampler.virtual_memory().percent
@@ -179,6 +215,8 @@ class Dashboard(QWidget):
             status = owner.workspace.status.text()
         elif owner.computer_control.worker is not None:
             status = owner.computer_control.status.text()
+        elif owner.browser_automation.worker is not None:
+            status = "Browser automation running"
         elif owner.worker is not None:
             status = owner.status.text()
         elif is_leo_active(self.activity_path):

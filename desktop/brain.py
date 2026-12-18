@@ -109,6 +109,16 @@ class BrainDisplay(QWidget):
             glow.setColorAt(0, QColor(0, 192, 255, 135))
             glow.setColorAt(1, Qt.transparent)
             p.fillRect(-half, -112, self.width(), 224, glow)
+            for sx in (-1, 1):
+                for sy in (-1, 1):
+                    p.save()
+                    p.scale(sx, sy)
+                    p.setPen(QPen(QColor("#53eaff"), 2))
+                    p.drawPolyline([QPointF(half-38, 96), QPointF(half-18, 96),
+                                    QPointF(half-8, 86), QPointF(half-8, 68)])
+                    for n in range(6):
+                        p.drawLine(half-50-n*6, 96, half-47-n*6, 90)
+                    p.restore()
             for side in (-1, 1):
                 p.save()
                 p.scale(side, 1)
