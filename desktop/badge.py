@@ -4,15 +4,15 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QElapsedTimer, QLockFile, QPoint, QProcess, QRectF, QSettings, QStandardPaths, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegion
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QRegion
 from PySide6.QtWidgets import QAbstractButton, QApplication, QMenu, QMessageBox
 
 from desktop.activity import activity_directory, is_leo_active
+from desktop.logo import radar_logo
 from desktop.stop_shortcut import APP_HOTKEY_ID, VK_F9, StopShortcut
 from tools.window_accessibility import foreground_window
 
 PROJECT = Path(__file__).resolve().parents[1]
-ARTWORK = Path(__file__).with_name("leo-hud.png")
 BADGE_SIZE = 62
 MARGIN = 18
 
@@ -31,16 +31,11 @@ class LeoBadge(QAbstractButton):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setFixedSize(BADGE_SIZE, BADGE_SIZE)
         self.setMask(QRegion(0, 0, BADGE_SIZE, BADGE_SIZE, QRegion.RegionType.Ellipse))
-        self.artwork = QPixmap(str(ARTWORK))
+        self.artwork = radar_logo(BADGE_SIZE * 2)
         self.setWindowIcon(QIcon(self.artwork))
-        if not self.artwork.isNull():
-            self.artwork = self.artwork.scaled(
-                BADGE_SIZE * 2, BADGE_SIZE * 2, Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
         self.angle = 0.0
         self.artwork_center = QPainterPath()
-        self.artwork_center.addEllipse(QRectF(16.5, 16.5, 29, 29))
+        self.artwork_center.addEllipse(QRectF(15.5, 15.5, 31, 31))
         self.artwork_rings = QPainterPath()
         self.artwork_rings.addRect(QRectF(self.rect()))
         self.artwork_rings = self.artwork_rings.subtracted(self.artwork_center)
