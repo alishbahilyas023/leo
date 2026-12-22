@@ -160,6 +160,8 @@ class GuiTests(unittest.TestCase):
         self.window.open_dashboard()
         dashboard = self.window.dashboard
         self.assertTrue(dashboard.emblem.pulse.isActive())
+        self.assertEqual(dashboard.emblem.frames.width(), 12 * 192)
+        self.assertEqual(dashboard.emblem.frames.height(), 12 * 192)
         before = dashboard.emblem.grab().toImage()
         dashboard.emblem.advance()
         self.assertNotEqual(before, dashboard.emblem.grab().toImage())

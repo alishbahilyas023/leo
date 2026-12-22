@@ -1,24 +1,11 @@
-"""Side-view neural network for the LEO activity display."""
+"""Shaded cortical rotation and live waveform for the activity display."""
 
-from math import cos, pi, sin, sqrt
-from random import Random
+from math import cos, pi, sin
+from pathlib import Path
 
-from PySide6.QtCore import QLineF, QPointF, Qt, QTimer
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtCore import QPointF, Qt, QTimer
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient
 from PySide6.QtWidgets import QWidget
-
-
-def cortex():
-    path = QPainterPath(QPointF(-46, 18))
-    for segment in (
-        (-92, 28, -109, -13, -74, -51),
-        (-45, -86, 19, -91, 55, -61),
-        (91, -39, 111, 17, 77, 34),
-        (73, 55, 48, 62, 26, 48),
-        (12, 38, -33, 61, -46, 18),
-    ):
-        path.cubicTo(*segment)
-    return path
 
 
 def light(p, point, radius, color):
@@ -29,34 +16,6 @@ def light(p, point, radius, color):
     p.setPen(Qt.NoPen)
     p.setBrush(glow)
     p.drawEllipse(point, radius, radius)
-
-
-def network():
-    """Sample the cortical silhouette at varying depths in both hemispheres."""
-    rng = Random(41)
-    shape = cortex()
-    nodes = [(-8, -17, 0)]
-    for i in range(1050):
-        point = (shape.pointAtPercent(i/110) if i < 110 else
-                 QPointF(rng.uniform(-95, 95), rng.uniform(-83, 55)))
-        if not shape.contains(point) and i >= 110:
-            continue
-        x, y = point.x(), point.y()
-        depth = 68*sqrt(max(0, 1-(x/97)**2-((y+16)/73)**2))
-        z = 0 if i < 110 else rng.choice((-1, 1))*depth*rng.uniform(.24, 1)
-        nodes.append((x, y, z))
-    for i in range(48):
-        nodes.append((6+i*.69+rng.uniform(-5, 5), 36+i*1.1, rng.uniform(-5, 5)))
-
-    edges = []
-    for i, (x, y, z) in enumerate(nodes):
-        for j in range(i):
-            a, b, c = nodes[j]
-            if (x-a)**2 + (y-b)**2 + (z-c)**2 < 21**2:
-                edges.append((i, j))
-    colors = ("#ff4768", "#ff9443", "#ec589d", "#67dfff")
-    lights = [(i, rng.choice(colors)) for i in rng.sample(range(1, len(nodes)), 56)]
-    return nodes, edges, lights
 
 
 def orbit(angle, phase, layer, amplitude):
@@ -70,7 +29,7 @@ class BrainDisplay(QWidget):
         super().__init__()
         self.setAccessibleName("LEO activity")
         self.setFixedHeight(224)
-        self.nodes, self.edges, self.lights = network()
+        self.frames = QPixmap(str(Path(__file__).with_name("cortex.png")))
         self.phase = 0.0
         self.busy = False
         self.pulse = QTimer(self, interval=50)
@@ -85,7 +44,7 @@ class BrainDisplay(QWidget):
         super().hideEvent(event)
 
     def advance(self):
-        self.phase = (self.phase + (.045 if self.busy else .012)) % (2*pi)
+        self.phase = (self.phase + (.043 if self.busy else .023)) % (2*pi)
         self.update()
 
     def set_active(self, active):
@@ -100,30 +59,10 @@ class BrainDisplay(QWidget):
             sky.setColorAt(0, QColor("#071e37"))
             sky.setColorAt(1, QColor("#020c1c"))
             p.fillRect(-self.width()//2, -112, self.width()+1, 224, sky)
-            self._draw_network(p)
+            # The atlas contains 144 depth-rendered views in rotation order.
+            index = round(self.phase * 144 / (2*pi)) % 144
+            p.drawPixmap(-96, -96, self.frames, index % 12 * 192, index // 12 * 192, 192, 192)
             self._draw_orbit(p)
-
-    def _draw_network(self, p):
-        c, s = cos(self.phase), sin(self.phase)
-        points = []
-        for x, y, z in self.nodes:
-            depth = z*c - x*s
-            scale = .81*420/(420-depth)
-            points.append(QPointF((x*c+z*s)*scale, (y+.09*depth)*scale))
-        p.setPen(QPen(QColor(95, 183, 255, 88), .55))
-        p.drawLines([QLineF(points[i], points[j]) for i, j in self.edges])
-        p.setPen(QPen(QColor(170, 226, 255, 185), 1))
-        p.drawPoints(points)
-        for i, (index, color) in enumerate(self.lights):
-            target = points[index]
-            if i % 2 == 0:
-                p.setPen(QPen(QColor(151, 207, 255, 85), .6))
-                p.drawLine(points[0], target)
-                t = (self.phase/(2*pi)*(4+i%5) + i*.618) % 1
-                light(p, points[0]*(1-t) + target*t, 2.2, color)
-            light(p, target, 3 + sin(self.phase*5+i), color)
-        light(p, points[0], 14 + 2*sin(self.phase*9), "#ff5639")
-        light(p, points[0], 6, "#ffc145")
 
     def _draw_orbit(self, p):
         amplitude = 8 if self.busy else 5
