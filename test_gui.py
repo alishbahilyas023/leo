@@ -159,8 +159,13 @@ class GuiTests(unittest.TestCase):
     def test_dashboard_brain_tracks_activity_only_while_visible(self):
         self.window.open_dashboard()
         dashboard = self.window.dashboard
+        self.assertTrue(dashboard.emblem.pulse.isActive())
+        before = dashboard.emblem.grab().toImage()
+        dashboard.emblem.advance()
+        self.assertNotEqual(before, dashboard.emblem.grab().toImage())
         with patch("desktop.dashboard.is_leo_active", return_value=True):
             dashboard._sync_activity()
+            self.assertTrue(dashboard.emblem.busy)
             self.assertTrue(dashboard.emblem.pulse.isActive())
             self.assertIn("ACTIVE", dashboard.signal.text())
             self.window.open_workspace()

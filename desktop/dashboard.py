@@ -1,8 +1,10 @@
 """LEO's home screen and local system readings."""
 
+from collections import deque
 from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QLabel, QProgressBar, QPushButton,
     QVBoxLayout, QWidget,
@@ -18,6 +20,38 @@ def _label(text, style):
     result.setTextFormat(Qt.TextFormat.PlainText)
     result.setWordWrap(True)
     return result
+
+
+class History(QWidget):
+    """Plot the last minute of real system readings."""
+
+    def __init__(self):
+        super().__init__()
+        self.values = deque(maxlen=40)
+        self.setFixedHeight(26)
+
+    def append(self, percent):
+        self.values.append(percent)
+        self.update()
+
+    def paintEvent(self, event):
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(QColor("#143948"))
+            for y in (1, 13, 25):
+                p.drawLine(0, y, self.width(), y)
+            path = QPainterPath()
+            for i, value in enumerate(reversed(self.values)):
+                x = (self.width()-2)*(1-i/39)
+                y = 25-.24*value
+                if i == 0:
+                    path.moveTo(x, y)
+                    p.setPen(QPen(QColor("#a4ffff"), 4))
+                    p.drawPoint(round(x), round(y))
+                else:
+                    path.lineTo(x, y)
+            p.setPen(QPen(QColor("#45ebff"), 1.6))
+            p.drawPath(path)
 
 
 class Dashboard(QWidget):
@@ -125,7 +159,9 @@ class Dashboard(QWidget):
             bar.setAccessibleName(name)
             bar.setTextVisible(False)
             layout.addWidget(bar)
-            self.meters.append((bar, value))
+            history = History()
+            layout.addWidget(history)
+            self.meters.append((bar, value, history))
         layout.addStretch()
         layout.addWidget(_label("WHATSAPP", "dashboardKicker"))
         self.whatsapp = _label("", "dashboardCopy")
@@ -200,7 +236,8 @@ class Dashboard(QWidget):
                 readings = self.sampler.cpu_percent(interval=None), self.sampler.virtual_memory().percent
             except (OSError, self.sampler.Error):
                 readings = ()
-            for (bar, value), percent in zip(self.meters, readings):
+            for (bar, value, history), percent in zip(self.meters, readings):
+                history.append(percent)
                 bar.setValue(round(percent))
                 value.setText(f"{percent:.0f}%")
 

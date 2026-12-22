@@ -1,6 +1,6 @@
 """Vector brain shared by the desktop HUD and floating launcher."""
 
-from math import sin
+from math import sin, pi
 from random import Random
 
 from PySide6.QtCore import QPointF, Qt, QTimer
@@ -78,21 +78,55 @@ class BrainDisplay(QWidget):
         self.setAccessibleName("LEO activity")
         self.setFixedHeight(224)
         self.art = brain_pixmap(672, detailed=True)
-        self.phase = 0
+        self.phase = 0.0
+        self.busy = False
         self.pulse = QTimer(self, interval=50)
         self.pulse.timeout.connect(self.advance)
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.pulse.start()
+
+    def hideEvent(self, event):
+        self.pulse.stop()
+        super().hideEvent(event)
+
     def advance(self):
-        self.phase += .18
+        self.phase = (self.phase + (.045 if self.busy else .012)) % (2*pi)
         self.update()
 
     def set_active(self, active):
-        if active and not self.pulse.isActive():
-            self.pulse.start()
-        elif not active:
-            self.pulse.stop()
-            self.phase = 0
-            self.update()
+        self.busy = active
+        self.pulse.setInterval(33 if active else 50)
+
+    def _rings(self, p):
+        for radius, speed, color, width in (
+            (88, -1, "#217991", 1), (94, 1, "#54efff", 3), (106, -2, "#348aff", 2)
+        ):
+            p.save()
+            p.rotate(self.phase * 180 / pi * speed)
+            p.setPen(QPen(QColor(color), width))
+            for start, length in ((0, 51), (56, 8), (75, 38), (126, 42)):
+                for offset in (0, 180):
+                    p.drawArc(-radius, -radius, radius*2, radius*2, (start+offset)*16, length*16)
+            p.restore()
+        p.save()
+        p.setPen(QPen(QColor("#7edaff"), 1))
+        for tick in range(90):
+            p.drawLine(0, 98, 0, 104 if tick % 5 == 0 else 100)
+            p.rotate(4)
+        p.restore()
+
+    def _wave(self, p, half):
+        # Stylized task activity, independent of microphone input.
+        count = max(1, (half-143)//5)
+        for i in range(count):
+            t = i/count
+            envelope = sin(pi*t)**2
+            wave = sin(i*.47 + self.phase*5) * sin(i*.19 - self.phase*3)
+            height = 1 + round((38 if self.busy else 16)*envelope*abs(wave))
+            p.setPen(QPen(QColor("#ffb95e" if self.busy else "#54edff"), 2))
+            p.drawLine(126+i*5, -height, 126+i*5, height)
 
     def paintEvent(self, event):
         with QPainter(self) as p:
@@ -119,19 +153,21 @@ class BrainDisplay(QWidget):
                     for n in range(6):
                         p.drawLine(half-50-n*6, 96, half-47-n*6, 90)
                     p.restore()
+            self._rings(p)
             for side in (-1, 1):
                 p.save()
                 p.scale(side, 1)
-                for i in range(-2, 3):
-                    x, y = 108 - abs(i)*9, i*22
-                    end = half - 12
-                    p.setPen(QColor("#247599"))
-                    p.drawPolyline([QPointF(x, y), QPointF(x+17, y),
-                                    QPointF(x+35, y+i*9), QPointF(end, y+i*9)])
-                    p.setPen(QPen(QColor("#72edff"), 3))
-                    p.drawPoint(x, y)
-                    if self.phase and end > x+35:
-                        p.drawPoint(round(x+35+(end-x-35)*(1+sin(self.phase+i))/2), y+i*9)
+                self._wave(p, half)
+                for sign in (-1, 1):
+                    p.save()
+                    p.scale(1, sign)
+                    p.setPen(QColor("#277893"))
+                    p.drawPolyline([QPointF(99, 48), QPointF(130, 48),
+                                    QPointF(146, 64), QPointF(half-16, 64)])
+                    p.setPen(QPen(QColor("#adfaff"), 3))
+                    if half > 164:
+                        p.drawPoint(146+round((half-162)*(1+sin(self.phase*3+sign))/2), 64)
+                    p.restore()
                 p.restore()
-            radius = 111 + round(3*sin(self.phase))
+            radius = 78 + round(2*sin(self.phase*4))
             p.drawPixmap(-radius, -radius, radius*2, radius*2, self.art)
