@@ -3,17 +3,16 @@
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QElapsedTimer, QLockFile, QPoint, QProcess, QSettings, QStandardPaths, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen
+from PySide6.QtCore import QElapsedTimer, QLockFile, QPoint, QProcess, QRectF, QSettings, QStandardPaths, Qt, QTimer
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QAbstractButton, QApplication, QMenu, QMessageBox
 
-from desktop.brain import brain_pixmap
 from desktop.activity import activity_directory, is_leo_active
 from desktop.stop_shortcut import APP_HOTKEY_ID, VK_F9, StopShortcut
 from tools.window_accessibility import foreground_window
 
 PROJECT = Path(__file__).resolve().parents[1]
-
+ARTWORK = Path(__file__).with_name("leo-hud.png")
 BADGE_SIZE = 62
 MARGIN = 18
 
@@ -31,9 +30,20 @@ class LeoBadge(QAbstractButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setFixedSize(BADGE_SIZE, BADGE_SIZE)
-        self.artwork = brain_pixmap(BADGE_SIZE * 3)
+        self.setMask(QRegion(0, 0, BADGE_SIZE, BADGE_SIZE, QRegion.RegionType.Ellipse))
+        self.artwork = QPixmap(str(ARTWORK))
         self.setWindowIcon(QIcon(self.artwork))
+        if not self.artwork.isNull():
+            self.artwork = self.artwork.scaled(
+                BADGE_SIZE * 2, BADGE_SIZE * 2, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
         self.angle = 0.0
+        self.artwork_center = QPainterPath()
+        self.artwork_center.addEllipse(QRectF(16.5, 16.5, 29, 29))
+        self.artwork_rings = QPainterPath()
+        self.artwork_rings.addRect(QRectF(self.rect()))
+        self.artwork_rings = self.artwork_rings.subtracted(self.artwork_center)
         self.activity_path = activity_directory()
         self.spin_clock = QElapsedTimer()
         self.spin_timer = QTimer(self, interval=40)
@@ -77,16 +87,31 @@ class LeoBadge(QAbstractButton):
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            painter.drawPixmap(self.rect(), self.artwork)
-            if self.angle:
-                painter.setPen(QPen(QColor("#9fffff"), 3))
-                y = 9 + int(self.angle % 90 / 90 * 44)
-                painter.drawPoint(4, y)
-                painter.drawPoint(58, 62 - y)
+            if self.artwork.isNull():
+                painter.setBrush(QColor("#101527"))
+                painter.setPen(QPen(QColor("#72e6f6"), 1.6))
+                painter.drawEllipse(self.rect().adjusted(2, 2, -2, -2))
+                painter.setPen(QColor("#f4f7ff"))
+                painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "LEO")
+            elif not self.angle:
+                painter.drawPixmap(self.rect(), self.artwork)
+            else:
+                painter.save()
+                painter.setClipPath(self.artwork_center)
+                painter.drawPixmap(self.rect(), self.artwork)
+                painter.restore()
+                painter.save()
+                painter.setClipPath(self.artwork_rings)
+                center = BADGE_SIZE / 2
+                painter.translate(center, center)
+                painter.rotate(self.angle)
+                painter.translate(-center, -center)
+                painter.drawPixmap(self.rect(), self.artwork)
+                painter.restore()
             if self.hasFocus():
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.setPen(QPen(QColor("#f4f7ff"), 1, Qt.PenStyle.DotLine))
-                painter.drawRect(self.rect().adjusted(1, 1, -1, -1))
+                painter.drawEllipse(self.rect().adjusted(1, 1, -1, -1))
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:

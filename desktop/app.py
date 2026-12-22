@@ -18,7 +18,6 @@ def main(argv: list[str] | None = None) -> int:
         client = OllamaClient(args.model, keep_alive="5m")
         from PySide6.QtGui import QIcon
         from PySide6.QtWidgets import QApplication
-        from desktop.brain import brain_pixmap
         from desktop.session import DesktopSession
         from desktop.stop_shortcut import APP_HOTKEY_ID, VK_F9, StopShortcut
         from desktop.window import LeoWindow
@@ -30,7 +29,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(str(exc))
     application = QApplication([sys.argv[0]])
     application.setApplicationName("LEO")
-    application.setWindowIcon(QIcon(brain_pixmap(256)))
+    application.setWindowIcon(QIcon(str(Path(__file__).with_name("leo-hud.png"))))
     application.setStyle("Fusion")
     application.setStyleSheet(Path(__file__).with_name("theme.qss").read_text(encoding="utf-8"))
     window = LeoWindow(DesktopSession(client))
