@@ -12,7 +12,7 @@ The desktop app opens the LEO dashboard with voice input, live CPU and memory re
 
 The dashboard checks connected accounts when opened and every two minutes while visible. It shows up to five unread Gmail inbox senders and subjects and twenty unread GitHub notification titles. Refresh checks both immediately. These previews stay in memory and do not mark anything as read. WhatsApp shows recent bridge activity only. See Integrations for setup commands. Replace CLIENT_JSON with the path to your Google desktop OAuth client file.
 
-The floating **LEO** badge stays above other windows. The cyan rings rotate around the LEO lettering while LEO handles a desktop request or a WhatsApp text or voice note. Click it to open LEO, drag it to move it, or use its right-click menu to hide it until your next sign-in. Install it once from the LEO folder to have it start with Windows.
+The floating **LEO** badge stays above other windows. The ocean-blue emblem turns orange and its rings rotate while LEO handles a desktop request or a WhatsApp text or voice note. Click it to open LEO, drag it to move it, or use its right-click menu to hide it until your next sign-in. Install it once from the LEO folder to have it start with Windows.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-gui.txt

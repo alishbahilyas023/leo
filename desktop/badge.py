@@ -3,12 +3,12 @@
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QElapsedTimer, QLockFile, QPoint, QProcess, QRectF, QSettings, QStandardPaths, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QRegion
+from PySide6.QtCore import QElapsedTimer, QLockFile, QPoint, QProcess, QSettings, QStandardPaths, Qt, QTimer
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QRegion
 from PySide6.QtWidgets import QAbstractButton, QApplication, QMenu, QMessageBox
 
 from desktop.activity import activity_directory, is_leo_active
-from desktop.logo import radar_logo
+from desktop.logo import draw_logo, radar_logo
 from desktop.stop_shortcut import APP_HOTKEY_ID, VK_F9, StopShortcut
 from tools.window_accessibility import foreground_window
 
@@ -34,11 +34,6 @@ class LeoBadge(QAbstractButton):
         self.artwork = radar_logo(BADGE_SIZE * 2)
         self.setWindowIcon(QIcon(self.artwork))
         self.angle = 0.0
-        self.artwork_center = QPainterPath()
-        self.artwork_center.addEllipse(QRectF(BADGE_SIZE / 4, BADGE_SIZE / 4, BADGE_SIZE / 2, BADGE_SIZE / 2))
-        self.artwork_rings = QPainterPath()
-        self.artwork_rings.addRect(QRectF(self.rect()))
-        self.artwork_rings = self.artwork_rings.subtracted(self.artwork_center)
         self.activity_path = activity_directory()
         self.spin_clock = QElapsedTimer()
         self.spin_timer = QTimer(self, interval=40)
@@ -61,6 +56,7 @@ class LeoBadge(QAbstractButton):
         if active and not self.spin_timer.isActive():
             self.spin_clock.start()
             self.spin_timer.start()
+            self.update()
         elif not active and self.spin_timer.isActive():
             self.spin_timer.stop()
             self.angle = 0.0
@@ -82,27 +78,10 @@ class LeoBadge(QAbstractButton):
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            if self.artwork.isNull():
-                painter.setBrush(QColor("#101527"))
-                painter.setPen(QPen(QColor("#72e6f6"), 1.6))
-                painter.drawEllipse(self.rect().adjusted(2, 2, -2, -2))
-                painter.setPen(QColor("#f4f7ff"))
-                painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "LEO")
-            elif not self.angle:
-                painter.drawPixmap(self.rect(), self.artwork)
+            if self.spin_timer.isActive():
+                draw_logo(painter, BADGE_SIZE, self.angle, active=True)
             else:
-                painter.save()
-                painter.setClipPath(self.artwork_center)
                 painter.drawPixmap(self.rect(), self.artwork)
-                painter.restore()
-                painter.save()
-                painter.setClipPath(self.artwork_rings)
-                center = BADGE_SIZE / 2
-                painter.translate(center, center)
-                painter.rotate(self.angle)
-                painter.translate(-center, -center)
-                painter.drawPixmap(self.rect(), self.artwork)
-                painter.restore()
             if self.hasFocus():
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.setPen(QPen(QColor("#f4f7ff"), 1, Qt.PenStyle.DotLine))

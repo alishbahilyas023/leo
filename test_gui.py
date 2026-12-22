@@ -9,7 +9,7 @@ from time import time
 from unittest.mock import Mock, patch
 
 try:
-    from PySide6.QtCore import QRect, QTimer
+    from PySide6.QtCore import QTimer
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLineEdit, QPushButton
 except ImportError:
@@ -208,12 +208,22 @@ class GuiTests(unittest.TestCase):
             rotating = badge.grab().toImage()
             self.assertNotEqual(still, rotating)
             self.assertEqual(badge.width(), 144)
-            letters = QRect(42, 60, 60, 24)
-            self.assertEqual(still.copy(letters), rotating.copy(letters))
+            def warmth(image):
+                pixel = image.pixelColor(72, 72)
+                return pixel.red() - pixel.blue()
+
+            self.assertLess(warmth(still), 0)
+            self.assertGreater(warmth(rotating), 0)
+            self.wait_until(lambda: badge.angle > 40)
+            self.assertNotEqual(rotating, badge.grab().toImage())
             old = time() - 5
             os.utime(marker, (old, old))
             self.wait_until(lambda: not badge.spin_timer.isActive())
             self.assertEqual(badge.angle, 0)
+            self.assertEqual(still, badge.grab().toImage())
+            (badge.activity_path / "desktop.pulse").touch()
+            self.wait_until(lambda: badge.angle > 12)
+            self.assertGreater(warmth(badge.grab().toImage()), 0)
 
     def test_hold_to_talk_dispatches_transcript_and_speaks_reply(self):
         def recording(release, *, timeout):

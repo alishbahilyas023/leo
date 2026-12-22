@@ -1,56 +1,78 @@
-"""Resolution-independent artwork for the launcher and desktop window."""
+"""Orbital emblem shared by the floating launcher and window icon."""
+
+from math import cos, radians, sin
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QRadialGradient
 
 
+def draw_logo(p, size, angle=0, active=False):
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing)
+    p.scale(size / 144, size / 144)
+    p.translate(72, 72)
+    ink = QColor("#ff8219" if active else "#009ee5")
+    bright = QColor("#ffc167" if active else "#65dbff")
+    glow = QRadialGradient(0, 0, 72)
+    glow.setColorAt(0, QColor("#471903" if active else "#002944"))
+    glow.setColorAt(.68, QColor("#100e12"))
+    glow.setColorAt(1, QColor(2, 5, 10, 185))
+    p.setPen(Qt.NoPen)
+    p.setBrush(glow)
+    p.drawEllipse(QPointF(), 71, 71)
+    p.setBrush(Qt.NoBrush)
+
+    def ring(radius, tilt, squash, segments=1, fraction=1, width=.85):
+        p.save()
+        p.rotate(tilt)
+        p.scale(1, squash)
+        bounds = QRectF(-radius, -radius, 2*radius, 2*radius)
+        for thickness, alpha in ((width+4, 24), (width+1.5, 58), (width, 240)):
+            color = QColor(bright if alpha == 240 else ink)
+            color.setAlpha(alpha)
+            p.setPen(QPen(color, thickness))
+            for i in range(segments):
+                start = (i*360/segments + angle) * 16
+                p.drawArc(bounds, round(start), round(5760*fraction/segments))
+        p.restore()
+
+    ring(68, 56+angle, .74, 20, .7, 1.2)
+    ring(69, 56+angle, .68, 4, .85)
+    ring(51, -angle, .94, 8, .85, 1.25)
+    ring(45, 62-angle, .7+.23*cos(radians(angle)), 1, 1, 1.4)
+    ring(43, 62-angle, .7+.23*cos(radians(angle)), 56, .62)
+    for radius in (42, 54, 62, 64):
+        ring(radius, 12*sin(radians(angle)), .31, width=1.6)
+    p.save()
+    p.rotate(12*sin(radians(angle)))
+    p.scale(1, .31)
+    p.rotate(-angle)
+    p.setPen(QPen(ink, 1.1))
+    for i in range(60):
+        p.drawLine(56, 0, 60 if i%5 == 0 else 58, 0)
+        p.rotate(6)
+    p.restore()
+    ring(27, -55+angle, .68, 12, .8, 1.4)
+    ring(19, 0, 1)
+    ring(12, 0, 1)
+    p.setPen(QPen(ink, .6))
+    p.setBrush(bright)
+    p.rotate(-angle)
+    for i in range(10):
+        p.drawLine(0, 0, 0, 12)
+        p.drawPolygon([QPointF(-4, 13), QPointF(4, 13), QPointF(0, 21)])
+        p.rotate(36)
+    p.rotate(2*angle+34)
+    for i in range(4):
+        p.drawPolygon([QPointF(-3, 57), QPointF(3, 57), QPointF(0, 63)])
+        p.rotate(90)
+    p.drawEllipse(QPointF(), 2, 2)
+    p.restore()
+
+
 def radar_logo(size):
     image = QPixmap(size, size)
     image.fill(Qt.transparent)
-    with QPainter(image) as p:
-        p.setRenderHint(QPainter.Antialiasing)
-        p.scale(size / 62, size / 62)
-        p.translate(31, 31)
-        glow = QRadialGradient(0, 0, 30)
-        glow.setColorAt(0, QColor("#006087"))
-        glow.setColorAt(.55, QColor("#02162b"))
-        glow.setColorAt(.83, QColor("#003858"))
-        glow.setColorAt(1, QColor("#010409"))
-        p.setBrush(glow)
-        p.setPen(QPen(QColor("#10737c"), .8))
-        p.drawEllipse(QPointF(), 30, 30)
-        p.setBrush(Qt.NoBrush)
-
-        def arc(r, start, span, color, width):
-            p.setPen(QPen(QColor(color), width))
-            p.drawArc(QRectF(-r, -r, 2*r, 2*r), round(start*16), round(span*16))
-
-        # Fine graduations and interrupted bands around the fixed wordmark.
-        p.save()
-        for i in range(120):
-            major = i % 5 == 0
-            p.setPen(QPen(QColor("#adffff" if major else "#3694ab"), .42))
-            p.drawLine(QPointF(0, 26 if major else 27), QPointF(0, 28))
-            p.rotate(3)
-        p.restore()
-        for angle in range(0, 360, 90):
-            arc(29.5, angle+5, 79, "#42f7ff", .55)
-            arc(24.4, angle+6, 58, "#0084b6", 3)
-            arc(24.4, angle+6, 58, "#48ffff", 1.5)
-            arc(24.4, angle+69, 7, "#ceffff", 1.5)
-            arc(24.4, angle+79, 4, "#37b2ce", 1.5)
-        for i in range(48):
-            arc(21.2, i*7.5, 5, "#ffac56" if i%12 < 2 else "#38c1e6", .85)
-        arc(19.4, 0, 360, "#207b9e", .4)
-        for angle in (0, 120, 240):
-            arc(17.4, angle+8, 104, "#00568c", 2.8)
-            arc(17.4, angle+8, 104, "#32ecff", .9)
-            arc(17.4, angle+38, 44, "#b6ffff", .5)
-        arc(14.4, 0, 360, "#187fa3", .4)
-        # Custom strokes keep the mark independent of installed fonts.
-        p.setPen(QPen(QColor("#edffff"), 2, Qt.SolidLine, Qt.SquareCap, Qt.MiterJoin))
-        p.drawPolyline([QPointF(-11,-4), QPointF(-11,4), QPointF(-6,4)])
-        p.drawPolyline([QPointF(2,-4), QPointF(-3,-4), QPointF(-3,4), QPointF(2,4)])
-        p.drawLine(-3, 0, 1, 0)
-        p.drawRoundedRect(QRectF(5,-4,6,8), 2, 2)
+    with QPainter(image) as painter:
+        draw_logo(painter, size)
     return image
