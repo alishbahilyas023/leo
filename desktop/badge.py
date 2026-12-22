@@ -13,7 +13,7 @@ from desktop.stop_shortcut import APP_HOTKEY_ID, VK_F9, StopShortcut
 from tools.window_accessibility import foreground_window
 
 PROJECT = Path(__file__).resolve().parents[1]
-BADGE_SIZE = 62
+BADGE_SIZE = 144
 MARGIN = 18
 
 
@@ -35,7 +35,7 @@ class LeoBadge(QAbstractButton):
         self.setWindowIcon(QIcon(self.artwork))
         self.angle = 0.0
         self.artwork_center = QPainterPath()
-        self.artwork_center.addEllipse(QRectF(15.5, 15.5, 31, 31))
+        self.artwork_center.addEllipse(QRectF(BADGE_SIZE / 4, BADGE_SIZE / 4, BADGE_SIZE / 2, BADGE_SIZE / 2))
         self.artwork_rings = QPainterPath()
         self.artwork_rings.addRect(QRectF(self.rect()))
         self.artwork_rings = self.artwork_rings.subtracted(self.artwork_center)

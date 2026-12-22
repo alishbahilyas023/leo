@@ -196,7 +196,8 @@ class GuiTests(unittest.TestCase):
             self.wait_until(lambda: badge.angle > 12)
             rotating = badge.grab().toImage()
             self.assertNotEqual(still, rotating)
-            letters = QRect(20, 26, 23, 11)
+            self.assertEqual(badge.width(), 144)
+            letters = QRect(42, 60, 60, 24)
             self.assertEqual(still.copy(letters), rotating.copy(letters))
             old = time() - 5
             os.utime(marker, (old, old))

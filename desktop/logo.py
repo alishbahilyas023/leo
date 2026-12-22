@@ -12,9 +12,9 @@ def radar_logo(size):
         p.scale(size / 62, size / 62)
         p.translate(31, 31)
         glow = QRadialGradient(0, 0, 30)
-        glow.setColorAt(0, QColor("#0a3541"))
-        glow.setColorAt(.55, QColor("#020914"))
-        glow.setColorAt(.83, QColor("#06313c"))
+        glow.setColorAt(0, QColor("#006087"))
+        glow.setColorAt(.55, QColor("#02162b"))
+        glow.setColorAt(.83, QColor("#003858"))
         glow.setColorAt(1, QColor("#010409"))
         p.setBrush(glow)
         p.setPen(QPen(QColor("#10737c"), .8))
@@ -23,16 +23,30 @@ def radar_logo(size):
 
         def arc(r, start, span, color, width):
             p.setPen(QPen(QColor(color), width))
-            p.drawArc(QRectF(-r, -r, 2*r, 2*r), start*16, span*16)
+            p.drawArc(QRectF(-r, -r, 2*r, 2*r), round(start*16), round(span*16))
 
-        for angle in (14, 104, 194, 284):
-            arc(28, angle, 62, "#36fcf3", 1.4)
-        for i in range(24):
-            color = "#ff2456" if i in (0, 1, 2, 3, 22, 23) else "#12e2df"
-            arc(23.5, i*15+2, 11, color, 3.8)
-        arc(19, 0, 360, "#107b8e", .8)
-        arc(17, 32, 116, "#53fff7", 1)
-        arc(17, 212, 116, "#ff7b39", 1)
+        # Fine graduations and interrupted bands around the fixed wordmark.
+        p.save()
+        for i in range(120):
+            major = i % 5 == 0
+            p.setPen(QPen(QColor("#adffff" if major else "#3694ab"), .42))
+            p.drawLine(QPointF(0, 26 if major else 27), QPointF(0, 28))
+            p.rotate(3)
+        p.restore()
+        for angle in range(0, 360, 90):
+            arc(29.5, angle+5, 79, "#42f7ff", .55)
+            arc(24.4, angle+6, 58, "#0084b6", 3)
+            arc(24.4, angle+6, 58, "#48ffff", 1.5)
+            arc(24.4, angle+69, 7, "#ceffff", 1.5)
+            arc(24.4, angle+79, 4, "#37b2ce", 1.5)
+        for i in range(48):
+            arc(21.2, i*7.5, 5, "#ffac56" if i%12 < 2 else "#38c1e6", .85)
+        arc(19.4, 0, 360, "#207b9e", .4)
+        for angle in (0, 120, 240):
+            arc(17.4, angle+8, 104, "#00568c", 2.8)
+            arc(17.4, angle+8, 104, "#32ecff", .9)
+            arc(17.4, angle+38, 44, "#b6ffff", .5)
+        arc(14.4, 0, 360, "#187fa3", .4)
         # Custom strokes keep the mark independent of installed fonts.
         p.setPen(QPen(QColor("#edffff"), 2, Qt.SolidLine, Qt.SquareCap, Qt.MiterJoin))
         p.drawPolyline([QPointF(-11,-4), QPointF(-11,4), QPointF(-6,4)])
