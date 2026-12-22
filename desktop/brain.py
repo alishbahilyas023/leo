@@ -1,10 +1,10 @@
 """Side-view neural network for the LEO activity display."""
 
-from math import pi, sin
+from math import cos, pi, sin, sqrt
 from random import Random
 
-from PySide6.QtCore import QPointF, Qt, QTimer
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient
+from PySide6.QtCore import QLineF, QPointF, Qt, QTimer
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
 
@@ -32,53 +32,37 @@ def light(p, point, radius, color):
 
 
 def network():
-    """Cache fine filaments once, keeping signal paths for animation."""
+    """Sample the cortical silhouette at varying depths in both hemispheres."""
     rng = Random(41)
     shape = cortex()
-    core = QPointF(-8, -17)
-    art = QPixmap(960, 672)
-    art.fill(Qt.transparent)
-    nodes = [shape.pointAtPercent(i/155) for i in range(155)]
-    for _ in range(650):
-        point = QPointF(rng.uniform(-95, 95), rng.uniform(-83, 55))
-        if shape.contains(point):
-            nodes.append(point)
-    for i in range(60):
-        nodes.append(QPointF(6 + i*.54 + rng.uniform(-5, 5), 36 + i*.89))
+    nodes = [(-8, -17, 0)]
+    for i in range(1050):
+        point = (shape.pointAtPercent(i/110) if i < 110 else
+                 QPointF(rng.uniform(-95, 95), rng.uniform(-83, 55)))
+        if not shape.contains(point) and i >= 110:
+            continue
+        x, y = point.x(), point.y()
+        depth = 68*sqrt(max(0, 1-(x/97)**2-((y+16)/73)**2))
+        z = 0 if i < 110 else rng.choice((-1, 1))*depth*rng.uniform(.24, 1)
+        nodes.append((x, y, z))
+    for i in range(48):
+        nodes.append((6+i*.69+rng.uniform(-5, 5), 36+i*1.1, rng.uniform(-5, 5)))
 
-    signals = []
-    with QPainter(art) as p:
-        p.setRenderHint(QPainter.Antialiasing)
-        p.scale(3, 3)
-        p.translate(160, 112)
-        for index, node in enumerate(nodes):
-            p.setPen(QPen(QColor(103, 191, 255, rng.randint(45, 115)), .42))
-            for other in nodes[index+1:]:
-                if (node-other).manhattanLength() < 18:
-                    p.drawLine(node, other)
-            if index < 155 and index % 3 == 0:
-                outer = node * rng.uniform(1.18, 1.58)
-                p.setPen(QPen(QColor(118, 180, 217, 95), .55, Qt.DotLine))
-                p.drawLine(node, outer)
-                p.setPen(QPen(QColor("#6296b5"), .55))
-                p.drawEllipse(outer, 1.5, 1.5)
-            p.setPen(QPen(QColor(146, 224, 255, 160), .95))
-            p.drawPoint(node)
-        for i in range(105):
-            target = rng.choice(nodes[:-60])
-            path = QPainterPath(core if i < 65 else rng.choice(nodes[:-60]))
-            path.quadTo(QPointF(rng.uniform(-66, 66), rng.uniform(-65, 43)), target)
-            p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(QColor(138, 205, 255, 80), .48))
-            p.drawPath(path)
-            if i % 4 == 0:
-                signals.append(path)
-        for node in rng.sample(nodes, 52):
-            color = rng.choice(("#ff4768", "#ff9443", "#ec589d", "#67dfff"))
-            light(p, node, rng.uniform(1.8, 4.5), color)
-        light(p, core, 19, "#ff5639")
-        light(p, core, 8, "#ffc145")
-    return art, signals
+    edges = []
+    for i, (x, y, z) in enumerate(nodes):
+        for j in range(i):
+            a, b, c = nodes[j]
+            if (x-a)**2 + (y-b)**2 + (z-c)**2 < 21**2:
+                edges.append((i, j))
+    colors = ("#ff4768", "#ff9443", "#ec589d", "#67dfff")
+    lights = [(i, rng.choice(colors)) for i in rng.sample(range(1, len(nodes)), 56)]
+    return nodes, edges, lights
+
+
+def orbit(angle, phase, layer, amplitude):
+    radius = 98 + amplitude*(sin(7*angle-14*phase+layer) +
+                             .42*sin(13*angle-19*phase-layer))
+    return QPointF(radius*cos(angle), radius*sin(angle))
 
 
 class BrainDisplay(QWidget):
@@ -86,7 +70,7 @@ class BrainDisplay(QWidget):
         super().__init__()
         self.setAccessibleName("LEO activity")
         self.setFixedHeight(224)
-        self.art, self.signals = network()
+        self.nodes, self.edges, self.lights = network()
         self.phase = 0.0
         self.busy = False
         self.pulse = QTimer(self, interval=50)
@@ -116,9 +100,46 @@ class BrainDisplay(QWidget):
             sky.setColorAt(0, QColor("#071e37"))
             sky.setColorAt(1, QColor("#020c1c"))
             p.fillRect(-self.width()//2, -112, self.width()+1, 224, sky)
-            p.drawPixmap(-160, -112, 320, 224, self.art)
-            for i, path in enumerate(self.signals):
-                t = (self.phase/(2*pi)*(3+i%4) + i*.618) % 1
-                point = path.pointAtPercent(t)
-                light(p, point, 3.5 if self.busy else 2.3, "#ff9850" if i%3 else "#65dfff")
-            light(p, QPointF(-8, -17), 6 + 2*sin(self.phase*9), "#ffb02a")
+            self._draw_network(p)
+            self._draw_orbit(p)
+
+    def _draw_network(self, p):
+        c, s = cos(self.phase), sin(self.phase)
+        points = []
+        for x, y, z in self.nodes:
+            depth = z*c - x*s
+            scale = .81*420/(420-depth)
+            points.append(QPointF((x*c+z*s)*scale, (y+.09*depth)*scale))
+        p.setPen(QPen(QColor(95, 183, 255, 88), .55))
+        p.drawLines([QLineF(points[i], points[j]) for i, j in self.edges])
+        p.setPen(QPen(QColor(170, 226, 255, 185), 1))
+        p.drawPoints(points)
+        for i, (index, color) in enumerate(self.lights):
+            target = points[index]
+            if i % 2 == 0:
+                p.setPen(QPen(QColor(151, 207, 255, 85), .6))
+                p.drawLine(points[0], target)
+                t = (self.phase/(2*pi)*(4+i%5) + i*.618) % 1
+                light(p, points[0]*(1-t) + target*t, 2.2, color)
+            light(p, target, 3 + sin(self.phase*5+i), color)
+        light(p, points[0], 14 + 2*sin(self.phase*9), "#ff5639")
+        light(p, points[0], 6, "#ffc145")
+
+    def _draw_orbit(self, p):
+        amplitude = 8 if self.busy else 5
+        p.setBrush(Qt.NoBrush)
+        for layer, color in ((-1, "#478aff"), (1, "#9673ff"), (0, "#72ffff")):
+            path = QPainterPath()
+            for i in range(241):
+                point = orbit(i*pi/120, self.phase, layer, amplitude)
+                if i:
+                    path.lineTo(point)
+                else:
+                    path.moveTo(point)
+            p.setPen(QPen(QColor(35, 143, 255, 42), 6))
+            p.drawPath(path)
+            p.setPen(QPen(QColor(color), 1.6 if layer == 0 else .85))
+            p.drawPath(path)
+        for i in range(3):
+            angle = self.phase*3 + i*2*pi/3
+            light(p, orbit(angle, self.phase, 0, amplitude), 5, "#56ffff")
