@@ -24,7 +24,7 @@ def fetch(account):
     else:
         rows = github_get("/notifications?per_page=20", token=token)
         lines = [f"{r['repository']['full_name']}   /   {r['subject']['title']}" for r in rows]
-    return datetime.now().strftime("%H:%M"), "\n".join(lines) or "No unread updates."
+    return f"{len(lines)} SHOWN  /  {datetime.now():%H:%M}", "\n".join(lines) or "No unread updates."
 
 
 class Result(QObject):

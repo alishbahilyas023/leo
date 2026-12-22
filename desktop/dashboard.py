@@ -1,10 +1,10 @@
 """LEO's home screen and local system readings."""
 
-from collections import deque
+from time import monotonic
 from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QComboBox
 from PySide6.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QLabel, QProgressBar, QPushButton,
     QVBoxLayout, QWidget,
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 from desktop.activity import activity_directory, is_leo_active, pulse_active
 from desktop.brain import BrainDisplay
 from desktop.updates import Feed
+from desktop.telemetry import Trend, rates
 
 
 def _label(text, style):
@@ -20,38 +21,6 @@ def _label(text, style):
     result.setTextFormat(Qt.TextFormat.PlainText)
     result.setWordWrap(True)
     return result
-
-
-class History(QWidget):
-    """Plot the last minute of real system readings."""
-
-    def __init__(self):
-        super().__init__()
-        self.values = deque(maxlen=40)
-        self.setFixedHeight(26)
-
-    def append(self, percent):
-        self.values.append(percent)
-        self.update()
-
-    def paintEvent(self, event):
-        with QPainter(self) as p:
-            p.setRenderHint(QPainter.Antialiasing)
-            p.setPen(QColor("#143948"))
-            for y in (1, 13, 25):
-                p.drawLine(0, y, self.width(), y)
-            path = QPainterPath()
-            for i, value in enumerate(reversed(self.values)):
-                x = (self.width()-2)*(1-i/39)
-                y = 25-.24*value
-                if i == 0:
-                    path.moveTo(x, y)
-                    p.setPen(QPen(QColor("#a4ffff"), 4))
-                    p.drawPoint(round(x), round(y))
-                else:
-                    path.lineTo(x, y)
-            p.setPen(QPen(QColor("#45ebff"), 1.6))
-            p.drawPath(path)
 
 
 class Dashboard(QWidget):
@@ -78,6 +47,20 @@ class Dashboard(QWidget):
         self.hero = self._hero()
         self.health = self._health()
         layout.addLayout(self.main_grid)
+
+        self.previous_io = None
+        self.charts = (Trend(), Trend(network=True))
+        trend_header = QHBoxLayout()
+        trend_header.addWidget(_label("System & network", "section"))
+        trend_header.addStretch()
+        self.range_box = QComboBox()
+        self.range_box.setAccessibleName("Chart time range")
+        self.range_box.addItems(["Last minute", "Last 5 minutes"])
+        self.range_box.currentIndexChanged.connect(self.change_range)
+        trend_header.addWidget(self.range_box)
+        layout.addLayout(trend_header)
+        self.chart_grid = QGridLayout()
+        layout.addLayout(self.chart_grid)
 
         toolbar = QHBoxLayout()
         toolbar.addWidget(_label("Updates", "section"))
@@ -148,7 +131,7 @@ class Dashboard(QWidget):
         layout.setSpacing(7)
         layout.addWidget(_label("SYSTEM HEALTH", "dashboardKicker"))
         self.meters = []
-        for name in ("CPU load", "Memory use"):
+        for name in ("CPU load", "Memory use", "System disk"):
             row = QHBoxLayout()
             row.addWidget(_label(name, "dashboardCopy"))
             row.addStretch()
@@ -159,9 +142,7 @@ class Dashboard(QWidget):
             bar.setAccessibleName(name)
             bar.setTextVisible(False)
             layout.addWidget(bar)
-            history = History()
-            layout.addWidget(history)
-            self.meters.append((bar, value, history))
+            self.meters.append((bar, value))
         layout.addStretch()
         layout.addWidget(_label("WHATSAPP", "dashboardKicker"))
         self.whatsapp = _label("", "dashboardCopy")
@@ -189,6 +170,9 @@ class Dashboard(QWidget):
         self.main_grid.addWidget(self.health, 1 if stacked else 0, 0 if stacked else 1)
         self.main_grid.setColumnStretch(0, 3)
         self.main_grid.setColumnStretch(1, 0 if stacked else 1)
+        for index, chart in enumerate(self.charts):
+            self.chart_grid.addWidget(chart, index if stacked else 0, 0 if stacked else index)
+            self.chart_grid.setColumnStretch(index, 0 if stacked else 1)
         for index, feed in enumerate(self.feeds):
             self.feed_grid.addWidget(feed, index if stacked else 0, 0 if stacked else index)
             self.feed_grid.setColumnStretch(index, 0 if stacked else 1)
@@ -218,10 +202,16 @@ class Dashboard(QWidget):
         super().showEvent(event)
 
     def hideEvent(self, event):
+        self.previous_io = None
         self.poll.stop()
         self.samples.stop()
         self.emblem.set_active(False)
         super().hideEvent(event)
+
+    def change_range(self, index):
+        for chart in self.charts:
+            chart.seconds = (60, 300)[index]
+            chart.update()
 
     def refresh_feeds(self):
         for feed in self.feeds:
@@ -236,12 +226,23 @@ class Dashboard(QWidget):
                 readings = self.sampler.cpu_percent(interval=None), self.sampler.virtual_memory().percent
             except (OSError, self.sampler.Error):
                 readings = ()
-            if readings:
-                self.emblem.readings = tuple(round(v) for v in readings)
-            for (bar, value, history), percent in zip(self.meters, readings):
-                history.append(percent)
-                bar.setValue(round(percent))
-                value.setText(f"{percent:.0f}%")
+            self.emblem.readings = tuple(round(v) for v in readings) if readings else (None, None)
+            self.charts[0].record(readings or None)
+            try:
+                import os
+                disk = self.sampler.disk_usage(os.environ.get("SystemDrive", "") + "/").percent
+            except (OSError, self.sampler.Error):
+                disk = None
+            for (bar, value), percent in zip(self.meters, (*self.emblem.readings, disk)):
+                bar.setValue(round(percent or 0))
+                value.setText(f"{percent:.0f}%" if percent is not None else "—")
+            try:
+                io = self.sampler.net_io_counters()
+            except (OSError, self.sampler.Error):
+                io = None
+            current = (monotonic(), io.bytes_recv, io.bytes_sent) if io else None
+            self.charts[1].record(rates(self.previous_io, current) if current else None)
+            self.previous_io = current
 
         self._sync_activity()
 

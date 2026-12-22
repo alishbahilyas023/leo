@@ -156,6 +156,17 @@ class GuiTests(unittest.TestCase):
         self.window.open_workspace()
         self.assertFalse(dashboard.poll.isActive())
 
+    def test_dashboard_telemetry(self):
+        from desktop.telemetry import rates
+        self.assertEqual(rates((1, 100, 200), (3, 2148, 1224)), (1, .5))
+        self.assertIsNone(rates((1, 100, 200), (3, 0, 0)))
+        self.window.open_dashboard()
+        dashboard = self.window.dashboard
+        dashboard.range_box.setCurrentIndex(1)
+        self.assertEqual([chart.seconds for chart in dashboard.charts], [300, 300])
+        dashboard.range_box.setCurrentIndex(0)
+        self.assertEqual([chart.seconds for chart in dashboard.charts], [60, 60])
+
     def test_dashboard_brain_tracks_activity_only_while_visible(self):
         self.window.open_dashboard()
         dashboard = self.window.dashboard
