@@ -25,6 +25,7 @@ from integrations.gmail.commands import GmailCommands
 from integrations.http import IntegrationError
 from integrations.whatsapp.app_controls import AppAction, app_command
 from integrations.whatsapp.audio import MAX_VOICE_BYTES, decode_note, synthesize_note
+from integrations.whatsapp.psx_news import request_news_update
 from integrations.whatsapp.file_delivery import (
     SELF_SEND, SEND_REQUEST, PendingFile, prepare_file, prepare_self_file, send_gmail_file,
 )
@@ -92,6 +93,10 @@ class WhatsAppAssistant:
 
     def reply(self, question: str, *, voice: bool = False) -> str | dict[str, str]:
         try:
+            news_reply = request_news_update(question)
+            if news_reply is not None:
+                self.pending_file = None
+                return news_reply
             command_text = strip_polite(strip_prefix(question)).strip()
             send = SEND_REQUEST.fullmatch(command_text)
             self_send = SELF_SEND.fullmatch(command_text)

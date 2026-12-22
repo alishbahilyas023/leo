@@ -89,3 +89,7 @@ The bridge filters by both the linked account and the exact self-chat address. I
 ## PSX news outbox
 
 The paired bridge also accepts the PSX Reporting Agent's private local news packets in %LOCALAPPDATA%\LEO\whatsapp\psx-news. The producer writes an opaque 32-character delivery ID and text only; a packet cannot specify a recipient. The bridge selects the linked account's own chat, writes a status heartbeat and receipt, and marks outbound IDs in its local replay journal. Ambiguous sends are not retried automatically. Pairing credentials remain in the existing auth directory. Restart the bridge after updating its code.
+
+### Request the latest PSX news from the self-chat
+
+Type or say **Harry, keep me updated** (also **harry keepme update**) in Message yourself. LEO's shared text/transcribed-voice handler recognizes the explicit phrase and places an opaque request in the local PSX news command queue. It acknowledges the request, and the continuously running PSX monitor sends the latest source-linked news digest back to the same chat. No raw voice transcript, phone number or credentials are included in the command packet.
