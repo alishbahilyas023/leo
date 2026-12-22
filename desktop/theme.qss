@@ -103,3 +103,15 @@ QLabel#hudClock { font-family: "Consolas"; font-size: 16px; color: #77edff; }
 QLabel#feedState { font-family: "Consolas"; font-size: 11px; color: #ffc578; }
 QTextEdit#feedBody { background: #051320; border: none; border-left: 2px solid #1ca3c4; padding: 4px; color: #d1e9f9; }
 QFrame#dashboardPanel { border-top: 2px solid #207e98; }
+
+/* Instrument display */
+QLabel#dashboardTitle { font-family: "Consolas"; font-size: 20px; letter-spacing: 2px; color: #d6ffff; }
+QLabel#hudClock, QLabel#dashboardKicker, QLabel#dashboardReading { color: #36eee1; }
+QFrame#dashboardHero { background: #010305; border: 1px solid #105055; border-radius: 0; }
+QFrame#dashboardPanel { background: #03090b; border: 1px solid #163639; border-top: 2px solid #057e7d; border-radius: 0; }
+QTextEdit#feedBody { background: #020608; border-left: 2px solid #ff305f; }
+QPushButton#dashboardLink { background: #061618; color: #83eee8; border: 1px solid #145358; border-radius: 2px; }
+QPushButton#dashboardLink:hover { background: #12373d; }
+QFrame#dashboardHero QPushButton { border-radius: 2px; }
+QFrame#dashboardHero QPushButton#primary { background: #26e8df; }
+QProgressBar#dashboardMeter::chunk { background: #09beb9; }

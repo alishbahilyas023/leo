@@ -67,7 +67,7 @@ class Dashboard(QWidget):
         layout.setSpacing(7)
 
         header = QHBoxLayout()
-        header.addWidget(_label("Command center", "dashboardTitle"))
+        header.addWidget(QLabel("COMMAND CENTER", objectName="dashboardTitle"))
         header.addStretch()
         self.clock = _label("", "hudClock")
         self.clock.setWordWrap(False)
@@ -187,7 +187,7 @@ class Dashboard(QWidget):
         self.stacked = stacked
         self.main_grid.addWidget(self.hero, 0, 0)
         self.main_grid.addWidget(self.health, 1 if stacked else 0, 0 if stacked else 1)
-        self.main_grid.setColumnStretch(0, 2)
+        self.main_grid.setColumnStretch(0, 3)
         self.main_grid.setColumnStretch(1, 0 if stacked else 1)
         for index, feed in enumerate(self.feeds):
             self.feed_grid.addWidget(feed, index if stacked else 0, 0 if stacked else index)
@@ -198,7 +198,7 @@ class Dashboard(QWidget):
 
     def resizeEvent(self, event):
         width = event.size().width()
-        self._arrange(width < 715)
+        self._arrange(width < 775)
 
         super().resizeEvent(event)
 
@@ -236,6 +236,8 @@ class Dashboard(QWidget):
                 readings = self.sampler.cpu_percent(interval=None), self.sampler.virtual_memory().percent
             except (OSError, self.sampler.Error):
                 readings = ()
+            if readings:
+                self.emblem.readings = tuple(round(v) for v in readings)
             for (bar, value, history), percent in zip(self.meters, readings):
                 history.append(percent)
                 bar.setValue(round(percent))
