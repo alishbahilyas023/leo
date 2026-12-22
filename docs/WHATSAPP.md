@@ -85,3 +85,7 @@ When no folders are selected, Office lookup commands search Downloads, Documents
 Baileys connects to WhatsApp as the linked device. It sends each accepted message to LEO over a private, authenticated HTTP webhook on `127.0.0.1` with a different token and ephemeral port on each launch. Qwen, Whisper, and Windows voice synthesis run locally. Your messages and replies travel through WhatsApp. The bridge keeps recent conversation context in memory, and audio conversion uses memory. Voice-note replies use mono Ogg Opus with WhatsApp's push-to-talk flag.
 
 The bridge filters by both the linked account and the exact self-chat address. Its local replay journal and reply IDs prevent echoes and duplicate deliveries from generating new replies. App launches use the Windows Start menu and other desktop actions use the registered tools. For a failed request, check the bridge terminal and resend the request after addressing the reported issue.
+
+## PSX news outbox
+
+The paired bridge also accepts the PSX Reporting Agent's private local news packets in %LOCALAPPDATA%\LEO\whatsapp\psx-news. The producer writes an opaque 32-character delivery ID and text only; a packet cannot specify a recipient. The bridge selects the linked account's own chat, writes a status heartbeat and receipt, and marks outbound IDs in its local replay journal. Ambiguous sends are not retried automatically. Pairing credentials remain in the existing auth directory. Restart the bridge after updating its code.

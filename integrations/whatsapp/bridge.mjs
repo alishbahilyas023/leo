@@ -12,6 +12,7 @@ import imageQr from "qrcode";
 import { beginWhatsAppActivity } from "./activity.mjs";
 import { openJournal } from "./journal.mjs";
 import { startWebhook } from "./local-api.mjs";
+import { createNewsOutbox } from "./news-outbox.mjs";
 import { askPhone } from "./pairing.mjs";
 import { deliverWhatsAppFile } from "./send-file.mjs";
 import { collectVoice, messageHandler, userJid, voiceMediaHost } from "./messages.mjs";
@@ -47,6 +48,7 @@ async function main() {
     let stopped = false;
     let restart;
     let api;
+    let newsOutbox;
     let reconnectMs = 1000;
     let saves = Promise.resolve();
 
@@ -58,6 +60,7 @@ async function main() {
         clearTimeout(restart);
         current?.end(undefined);
         api?.close();
+        newsOutbox?.close();
         void saves.finally(() => {
             journal.close();
             process.exitCode = code;
@@ -89,6 +92,21 @@ async function main() {
                 .map(userJid).filter(Boolean));
         }
 
+        newsOutbox = await createNewsOutbox(root, {
+            journal,
+            isReady: () => ready && !stopped && Boolean(current),
+            async send(text, messageId) {
+                const socket = current;
+                if (!ready || stopped || !socket) throw new Error("Self chat is disconnected.");
+                const addresses = [...ownJids(socket)];
+                const jid = addresses.find(address => address.endsWith("@s.whatsapp.net")) ||
+                    addresses.find(address => address.endsWith("@lid"));
+                if (!jid) throw new Error("No paired self-chat address.");
+                await socket.sendMessage(jid, { text, linkPreview: null }, { messageId });
+            },
+            report,
+        });
+        newsOutbox.start();
         const aliases = new Set();
         const handler = messageHandler({
             journal,
