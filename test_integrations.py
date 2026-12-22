@@ -74,6 +74,19 @@ class GmailTests(unittest.TestCase):
         self.assertIn("untrusted data", self.model.chat.call_args.args[0][0]["content"])
         self.api.assert_not_called()
 
+    def test_new_mail_requires_review_and_has_no_thread_headers(self):
+        from desktop.mail_actions import voice_command
+        cmd = voice_command("Send an email to ada at example dot org saying thank you", ())
+        self.assertIn("To: ada@example.org", self.commands.run(cmd, Mock()))
+        self.commands.run("send", lambda _: False)
+        self.assertIsNotNone(self.commands.draft)
+        self.api.return_value = {"id": "new"}
+        self.commands.run("send", lambda preview: "To: ada@example.org" in preview)
+        payload = self.api.call_args.kwargs["payload"]
+        self.assertNotIn("threadId", payload)
+        self.assertNotIn(b"In-Reply-To", base64.urlsafe_b64decode(payload["raw"]))
+        self.assertEqual(voice_command("Reply to email one saying yes", ("abc",)), "draft abc yes")
+
     def test_raw_gmail_message_parsing(self):
         raw = b"From: From <from@example.com>\r\nReply-To: reply@example.com\r\nSubject: Example\r\n\r\nHello"
         with patch("integrations.gmail.client.gmail", return_value={

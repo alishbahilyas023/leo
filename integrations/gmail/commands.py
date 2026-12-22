@@ -15,6 +15,7 @@ from llm.ollama_client import OllamaClient
 _HELP = """Gmail commands
   /gmail inbox | unread | jobs | search QUERY
   /gmail read ID | summary ID | draft ID [INSTRUCTIONS]
+  /gmail compose ADDRESS | SUBJECT | INSTRUCTIONS
   /gmail preview | edit REPLY_TEXT | discard | send"""
 
 
@@ -50,6 +51,36 @@ class GmailCommands:
             return _HELP
         if action in {"preview", "edit", "discard", "send"}:
             return self._manage_draft(action, argument, confirm)
+        if action == "compose":
+            if self.draft:
+                raise IntegrationError("Review or discard the existing draft first.")
+            fields = [part.strip() for part in argument.split("|", 2)]
+            if len(fields) != 3 or not all(fields):
+                raise IntegrationError("Use /gmail compose ADDRESS | SUBJECT | INSTRUCTIONS")
+            target, subject, directions = fields
+            token = access_token("gmail-read")
+            if "@" not in target:
+                from email.utils import parseaddr
+                rows = list_messages('from:"' + target.replace('"', '') + '"', token)
+                matches = {parseaddr(row[1])[1].lower() for row in rows}
+                if len(matches) != 1:
+                    raise IntegrationError("No unique recent sender. Enter the exact email address.")
+                target = matches.pop()
+            recipient = mailbox(target)
+            sender = mailbox(gmail("/profile", token=token).get("emailAddress", ""))
+            subject = " ".join(subject.split())[:180]
+            if subject == "AUTO":
+                title = self.client.chat([
+                    {"role": "system", "content": "Return only a concise professional email subject, no prefix."},
+                    {"role": "user", "content": directions},
+                ])
+                subject = " ".join(terminal_text(title).split())[:120] or "Follow-up"
+            body = self.client.chat([
+                {"role": "system", "content": "Write only a polished professional email body with greeting, concise paragraphs and closing. Preserve the user's meaning. No invented facts, placeholders or headers."},
+                {"role": "user", "content": json.dumps({"subject": subject, "instructions": directions})},
+            ])
+            self.draft = Draft(sender, recipient, subject, "", "", "", terminal_text(body).strip())
+            return self.draft.preview()
         queries = {"inbox": "", "unread": "is:unread", "jobs": "{interview recruiter application job}"}
         if (action in queries and not argument) or (action == "search" and argument):
             if len(argument) > 500:
@@ -80,7 +111,7 @@ class GmailCommands:
         if not re.fullmatch(r"<[^<>\s]+>", original) or not message.thread:
             raise IntegrationError("This message is missing headers required for a threaded reply.")
         references = " ".join(re.findall(r"<[^<>\s]+>", message.references)[-15:])
-        body = self._generate("Write a concise reply body only. User direction: " + instructions, message)
+        body = self._generate("Write a professional reply body with greeting, concise paragraphs and closing. User direction: " + instructions, message)
         subject = " ".join(message.subject.split())
         if not subject:
             raise IntegrationError("This message is missing a subject required for a threaded reply.")
@@ -122,7 +153,7 @@ class GmailCommands:
             return "Draft discarded."
         if not draft.body.strip():
             raise IntegrationError("Add a reply body with /gmail edit before sending.")
-        if not confirm(draft.preview() + "\n\nSend this exact reply through Gmail?"):
+        if not confirm(draft.preview() + "\n\nSend this exact email through Gmail?"):
             return "Send canceled. The draft is still available."
         token = access_token("gmail-send")
         if send_identity(token).casefold() != draft.sender.casefold():
@@ -131,10 +162,13 @@ class GmailCommands:
         outgoing["From"] = draft.sender
         outgoing["To"] = draft.recipient
         outgoing["Subject"] = draft.subject
-        outgoing["In-Reply-To"] = draft.original_id
-        outgoing["References"] = " ".join(filter(None, (draft.references, draft.original_id)))
+        if draft.thread:
+            outgoing["In-Reply-To"] = draft.original_id
+            outgoing["References"] = " ".join(filter(None, (draft.references, draft.original_id)))
         outgoing.set_content(draft.body)
-        payload = {"threadId": draft.thread, "raw": base64.urlsafe_b64encode(outgoing.as_bytes()).decode("ascii")}
+        payload = {"raw": base64.urlsafe_b64encode(outgoing.as_bytes()).decode("ascii")}
+        if draft.thread:
+            payload["threadId"] = draft.thread
         self.draft = None
         try:
             receipt = gmail("/messages/send", token=token, payload=payload)
@@ -142,4 +176,4 @@ class GmailCommands:
             raise IntegrationError(f"Delivery could not be verified. Check Gmail Sent before trying again. {exc}") from exc
         if not receipt.get("id"):
             raise IntegrationError("Delivery could not be verified. Check Gmail Sent before trying again.")
-        return "Gmail accepted the reply."
+        return "Gmail accepted the reply." if draft.thread else "Gmail accepted the email."

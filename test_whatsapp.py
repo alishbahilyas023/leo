@@ -213,6 +213,28 @@ class WhatsAppTests(unittest.TestCase):
         with self.assertRaises(VoiceError):
             decode_note(b"invalid audio")
 
+
+    def test_harry_news_request_queues_for_text_and_voice(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        service = WhatsAppAssistant(Mock())
+        with tempfile.TemporaryDirectory() as directory, patch.dict("os.environ", {"LOCALAPPDATA": directory}):
+            self.assertIn("checking the latest PSX news", service.text("harry keepme update"))
+            with patch("integrations.whatsapp.webhook.decode_note", return_value=b"pcm"), \
+                 patch.object(service.transcriber, "transcribe_pcm", return_value="Harry, keep me updated!"), \
+                 patch("integrations.whatsapp.webhook.synthesize_note", return_value=b"spoken ack") as synthesize:
+                self.assertEqual(service.voice(b"fixture"), b"spoken ack")
+                self.assertIn("checking the latest PSX news", synthesize.call_args.args[0])
+            commands = list((Path(directory) / "LEO" / "whatsapp" / "psx-news" / "commands").glob("*.command.json"))
+            self.assertEqual(len(commands), 2)
+            for command in commands:
+                packet = json.loads(command.read_text(encoding="utf-8"))
+                self.assertEqual(set(packet), {"id", "requested_at"})
+                self.assertEqual(command.name, packet["id"] + ".command.json")
+
     def test_voice_uses_english_whisper_and_returns_audio(self):
         service = WhatsAppAssistant(Mock())
         service.assistant = Mock(**{"ask.return_value": "This is the answer."})

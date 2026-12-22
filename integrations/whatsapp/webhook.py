@@ -25,6 +25,7 @@ from integrations.gmail.commands import GmailCommands
 from integrations.http import IntegrationError
 from integrations.whatsapp.app_controls import AppAction, app_command
 from integrations.whatsapp.audio import MAX_VOICE_BYTES, decode_note, synthesize_note
+from integrations.whatsapp.psx_news import request_news_update
 from integrations.whatsapp.file_delivery import (
     SELF_SEND, SEND_REQUEST, PendingFile, prepare_file, prepare_self_file, send_gmail_file,
 )
@@ -92,6 +93,26 @@ class WhatsAppAssistant:
 
     def reply(self, question: str, *, voice: bool = False) -> str | dict[str, str]:
         try:
+            if re.match(r"^\s*hey[ ,]+leo\b", question, re.I):
+                from desktop.activity import activity_directory
+                folder = activity_directory()
+                if folder:
+                    with suppress(OSError):
+                        folder.mkdir(parents=True, exist_ok=True)
+                        (folder / "dashboard.pulse").touch()
+                if re.fullmatch(r"\s*hey[ ,]+leo[.!?, ]*", question, re.I):
+                    return "I'm here. What do you need?"
+            from desktop.mail_actions import voice_command
+            spoken_command = strip_polite(strip_prefix(question)).strip()
+            if re.match(r"^(?:send|draft|write|compose) (?:an? )?(?:email|mail) to ", spoken_command, re.I):
+                mail = voice_command(spoken_command, ())
+                if mail:
+                    result = self.mail_command(mail)
+                    return "Draft ready. Type /gmail preview to review it." if voice else result
+            news_reply = request_news_update(question)
+            if news_reply is not None:
+                self.pending_file = None
+                return news_reply
             command_text = strip_polite(strip_prefix(question)).strip()
             send = SEND_REQUEST.fullmatch(command_text)
             self_send = SELF_SEND.fullmatch(command_text)
@@ -241,7 +262,7 @@ class WhatsAppAssistant:
             self.mail_confirmation = (code, preview_text, monotonic() + 300)
             return f"{preview_text}\n\nTo approve, type /gmail send {code} within five minutes."
 
-        if action in {"draft", "edit", "discard"}:
+        if action in {"compose", "draft", "edit", "discard"}:
             self.mail_confirmation = None
         return self.gmail.run(command, lambda _: False)
 

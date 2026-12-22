@@ -90,3 +90,23 @@ Enter `/github` or `/gmail` for repository activity and email commands. Connect 
 - [Local API usage](docs/API_DOCUMENTATION.md)
 - [Security and privacy](docs/SECURITY.md)
 - [Development roadmap](docs/DEVELOPMENT_ROADMAP.md)
+
+## Dashboard briefing
+
+Use **Briefing** on the dashboard. Keep the desktop app open with **Hey LEO** enabled for laptop wake detection. A paired WhatsApp self-chat text or English voice note beginning with “Hey LEO” uses the running badge to bring the dashboard forward or start the app. Incoming messages from other chats are for display only.
+
+- **Mail** shows up to five unread inbox messages. With **Speak mail** enabled, LEO reads newly seen sender names and subjects aloud, including the initial unread list. Use headphones if others are nearby. Refresh runs every two minutes while the dashboard is visible. LEO does not mark messages read.
+- Say “Reply to email one saying I can meet on Friday” or “Write an email to Ada at example dot org saying I will send the report tomorrow”. A name alone searches recent inbox senders. Use the exact address when ambiguous. The local model prepares the draft. Inspect the full recipient, subject, and body in Integrations. Use /gmail edit followed by a replacement body if needed. **Approve & send** opens the final confirmation. Type yes and choose Approve. WhatsApp has a separate draft and single-use approval code.
+- **WhatsApp** shows up to 20 incoming chat previews received while the paired bridge runs. Text is truncated to 240 characters. Media is labeled. The local preview file is %LOCALAPPDATA%\LEO\activity\inbox.json. The dashboard hides entries older than 24 hours. The bridge prunes them hourly while running. It does not retrieve full chat history.
+- **Projects** groups the 100 most recently updated unarchived Codex threads by working directory. Running means an active thread was reported by the local app server. A separate desktop session may not report live activity to that server. Set a project's status manually to indicate completion. **Codex** shows the configured model, account limit windows and reset times when available. A chat can override the configured model.
+- **LinkedIn** opens profile viewers, notifications and job searches in your browser. Review and submit applications there. Private viewers and notifications are not imported.
+- **GitHub** lists owned repositories visible to the configured account (up to 1,000), profile counts and separate alerts.
+
+Run these commands in the project folder to connect accounts. Replace CLIENT_JSON with your Google desktop OAuth client file. Complete each provider prompt locally. Do not paste secrets into chat.
+
+```powershell
+.venv\Scripts\python.exe -m integrations.setup gmail-read CLIENT_JSON
+.venv\Scripts\python.exe -m integrations.setup gmail-send CLIENT_JSON
+.venv\Scripts\python.exe -m integrations.setup github
+.venv\Scripts\python.exe -m integrations.setup github-notifications
+```

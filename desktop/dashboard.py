@@ -1,6 +1,12 @@
 """LEO's home screen and local system readings."""
 
 from time import monotonic
+from pathlib import Path
+from email.utils import parseaddr
+
+from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QInputDialog, QCheckBox
+from desktop.inbox import previews
 from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer
@@ -38,6 +44,9 @@ class Dashboard(QWidget):
         header = QHBoxLayout()
         header.addWidget(QLabel("COMMAND CENTER", objectName="dashboardTitle"))
         header.addStretch()
+        jump = QPushButton("Briefing", objectName="dashboardLink")
+        jump.clicked.connect(lambda: owner.dashboard_page.verticalScrollBar().setValue(self.feeds[0].y()-50))
+        header.addWidget(jump)
         self.clock = _label("", "hudClock")
         self.clock.setWordWrap(False)
         header.addWidget(self.clock)
@@ -58,9 +67,7 @@ class Dashboard(QWidget):
         self.range_box.addItems(["Last minute", "Last 5 minutes"])
         self.range_box.currentIndexChanged.connect(self.change_range)
         trend_header.addWidget(self.range_box)
-        layout.addLayout(trend_header)
         self.chart_grid = QGridLayout()
-        layout.addLayout(self.chart_grid)
 
         toolbar = QHBoxLayout()
         toolbar.addWidget(_label("Updates", "section"))
@@ -71,12 +78,41 @@ class Dashboard(QWidget):
         toolbar.addWidget(refresh)
         layout.addLayout(toolbar)
         self.feeds = (
-            Feed("gmail-read", "GMAIL  /  UNREAD", lambda: owner._page(2)),
+            Feed("gmail-read", "GMAIL  /  UNREAD", self.mail_menu),
             Feed("github-notifications", "GITHUB  /  ALERTS", lambda: owner._page(2)),
         )
+        self.mail_ids = ()
+        self.mail_rows = []
+        self.seen_mail = set()
+        self.announcements = []
+        self.announce = QCheckBox("Speak mail")
+        prefs = QSettings("LEO", "Dashboard")
+        self.announce.setChecked(prefs.value("announce", True, type=bool))
+        self.announce.toggled.connect(lambda on: prefs.setValue("announce", on))
+        self.announce.setToolTip("Read newly seen senders and subjects aloud on this computer")
+        toolbar.insertWidget(2, self.announce)
+        self.feeds[0].received.connect(self.receive_mail)
+        self.feeds[0].open_button.setText("Read, reply or compose")
+        self.feeds[0].setMinimumHeight(165)
+        self.wa = Feed("whatsapp", "WHATSAPP", self.open_whatsapp)
+        self.wa.open_button.setText("Open WhatsApp")
+        self.projects = Feed("projects", "PROJECTS", self.project_menu)
+        self.projects.open_button.setText("Set project status")
+        self.project_rows = {}
+        self.projects.body.setPlainText("Waiting for local Codex activity…")
+        self.linkedin = Feed("linkedin", "LINKEDIN", self.linkedin_menu)
+        self.linkedin.open_button.setText("Viewers, notifications & jobs")
+        self.linkedin.body.setPlainText("Open your signed-in LinkedIn pages to review profile views, alerts and jobs. Private data is not synced.")
+        self.profile = Feed("github", "GITHUB  /  PROFILE", lambda: owner._page(2))
+        self.codex = Feed("codex", "CODEX  /  USAGE", self.refresh_codex)
+        self.codex.open_button.setText("Refresh Codex & projects")
+        self.codex.received.connect(self.receive_projects)
+        self.panels = (self.feeds[0], self.wa, self.projects, self.linkedin, self.profile, self.codex, self.feeds[1])
         self.feed_grid = QGridLayout()
         self.feed_grid.setSpacing(12)
         layout.addLayout(self.feed_grid)
+        layout.addLayout(trend_header)
+        layout.addLayout(self.chart_grid)
         self.poll = QTimer(self, interval=120000)
         self.poll.timeout.connect(self.refresh_feeds)
         self.shortcuts = QGridLayout()
@@ -173,9 +209,11 @@ class Dashboard(QWidget):
         for index, chart in enumerate(self.charts):
             self.chart_grid.addWidget(chart, index if stacked else 0, 0 if stacked else index)
             self.chart_grid.setColumnStretch(index, 0 if stacked else 1)
-        for index, feed in enumerate(self.feeds):
-            self.feed_grid.addWidget(feed, index if stacked else 0, 0 if stacked else index)
-            self.feed_grid.setColumnStretch(index, 0 if stacked else 1)
+        for index, feed in enumerate(self.panels):
+            span = 2 if not stacked and index == len(self.panels)-1 else 1
+            self.feed_grid.addWidget(feed, index if stacked else index//2, 0 if stacked else index%2, 1, span)
+        self.feed_grid.setColumnStretch(0, 1)
+        self.feed_grid.setColumnStretch(1, 0 if stacked else 1)
         for index, card in enumerate(self.cards):
             self.shortcuts.addWidget(card, index if stacked else 0, 0 if stacked else index)
             self.shortcuts.setColumnStretch(index, 0 if stacked else 1)
@@ -214,11 +252,104 @@ class Dashboard(QWidget):
             chart.update()
 
     def refresh_feeds(self):
-        for feed in self.feeds:
+        for feed in (*self.feeds, self.profile, self.codex):
             feed.refresh()
+
+    def refresh_codex(self):
+        self.codex.refresh()
+
+    def receive_projects(self, rows):
+        self.project_rows = rows
+        self.projects.state.setText(f"{len(rows)} FOLDERS")
+        settings = QSettings("LEO", "ProjectStatus")
+        lines = []
+        for path, row in rows.items():
+            state = "Running" if row["running"] else settings.value(path, "No active task reported")
+            label = Path(path).name
+            if sum(Path(other).name == label for other in rows) > 1:
+                label = str(Path(path).parent.name) + "/" + label
+            lines.append(f"{label}  /  {state}\n{row['detail']}")
+        self.projects.body.setPlainText("\n\n".join(lines) or "No recent projects reported.")
+
+    def project_menu(self):
+        folder, ok = QInputDialog.getItem(self, "Projects", "Project folder", list(self.project_rows), 0, False)
+        if ok and folder:
+            status, ok = QInputDialog.getItem(self, "Project status", folder,
+                ["In progress", "Completed", "Paused", "No active task reported"], 0, False)
+            if ok:
+                QSettings("LEO", "ProjectStatus").setValue(folder, status)
+                self.receive_projects(self.project_rows)
+
+    def receive_mail(self, rows):
+        initial = not getattr(self, "mail_loaded", False)
+        self.mail_loaded = True
+        self.mail_rows = rows
+        self.mail_ids = tuple(row[0] for row in rows)
+        for number, (identifier, sender, subject, _) in enumerate(rows, 1):
+            if identifier not in self.seen_mail and self.announce.isChecked():
+                name, address = parseaddr(sender)
+                kind = "New unread" if not initial else "Unread"
+                self.announcements.append(f"{kind} email {number} from {(name or address)[:60]}. {subject[:110]}.")
+            self.seen_mail.add(identifier)
+
+    def mail_menu(self):
+        choices = ["Compose new email"] + [f"{i}. {row[2][:70]}" for i,row in enumerate(self.mail_rows, 1)]
+        rows = list(self.mail_rows)
+        choice, ok = QInputDialog.getItem(self, "Mail", "Choose a message", choices, 0, False)
+        if not ok:
+            return
+        index = choices.index(choice)
+        if index:
+            identifier = rows[index-1][0]
+            action, ok = QInputDialog.getItem(self, "Mail", choice, ["Read", "Reply"], 0, False)
+            if not ok:
+                return
+            if action == "Read":
+                self.owner.mail_command("read " + identifier)
+                return
+            prefix = "draft " + identifier + " "
+        else:
+            recipient, ok = QInputDialog.getText(self, "New email", "Email address or recent sender name")
+            if not ok or not recipient.strip() or "|" in recipient:
+                return
+            prefix = "compose " + recipient.strip() + " | AUTO | "
+        words, ok = QInputDialog.getMultiLineText(self, "Draft for review", "What should the email say?")
+        if ok and words.strip():
+            self.owner.mail_command(prefix + words.strip())
+
+    def open_whatsapp(self):
+        import webbrowser
+        webbrowser.open("https://web.whatsapp.com/")
+
+    def linkedin_menu(self):
+        import webbrowser
+        from urllib.parse import urlencode
+        pages = {"Profile viewers": "me/profile-views/", "Notifications": "notifications/", "Find jobs": "jobs/search/"}
+        choice, ok = QInputDialog.getItem(self, "LinkedIn", "Open signed-in page", list(pages), 0, False)
+        if not ok:
+            return
+        path = pages[choice]
+        if choice == "Find jobs":
+            query, ok = QInputDialog.getText(self, "Jobs", "Role or field")
+            if not ok or not query.strip():
+                return
+            location, ok = QInputDialog.getText(self, "Jobs", "Location (optional)")
+            if not ok:
+                return
+            path += "?" + urlencode(dict(sortBy="DD", keywords=query, location=location))
+        webbrowser.open("https://www.linkedin.com/" + path)
 
     def _refresh(self):
         self.clock.setText(datetime.now().strftime("%a  %d %b   /   %H:%M:%S").upper())
+        if self.activity_path:
+            text = previews()
+            if self.wa.body.toPlainText() != text:
+                self.wa.body.setPlainText(text)
+        idle_wake = self.owner.kind == "wake" and self.owner.status.text() == "Listening for “Hey LEO”"
+        if self.announcements and (self.owner.worker is None or idle_wake):
+            if self.announce.isChecked():
+                self.owner.announce_mail(" ".join(self.announcements) + " Say reply to email number one, followed by your instructions, to draft a reply.")
+            self.announcements.clear()
         active = pulse_active(self.activity_path, "whatsapp.pulse")
         self.whatsapp.setText("Handling a request" if active else "No recent activity")
         if self.sampler is not None:

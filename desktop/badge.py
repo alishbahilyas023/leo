@@ -7,7 +7,8 @@ from PySide6.QtCore import QElapsedTimer, QLockFile, QPoint, QProcess, QSettings
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QRegion
 from PySide6.QtWidgets import QAbstractButton, QApplication, QMenu, QMessageBox
 
-from desktop.activity import activity_directory, is_leo_active
+from PySide6.QtNetwork import QLocalSocket
+from desktop.activity import activity_directory, is_leo_active, pulse_active
 from desktop.logo import draw_logo, radar_logo
 from desktop.stop_shortcut import APP_HOTKEY_ID, VK_F9, StopShortcut
 from tools.window_accessibility import foreground_window
@@ -35,6 +36,7 @@ class LeoBadge(QAbstractButton):
         self.setWindowIcon(QIcon(self.artwork))
         self.angle = 0.0
         self.activity_path = activity_directory()
+        self.wake_seen = False
         self.spin_clock = QElapsedTimer()
         self.spin_timer = QTimer(self, interval=40)
         self.spin_timer.timeout.connect(self.spin_frame)
@@ -52,7 +54,15 @@ class LeoBadge(QAbstractButton):
         self.move(self.on_screen(self.settings.value("position", default, QPoint)))
 
     def check_activity(self) -> None:
-        active = is_leo_active(self.activity_path)
+        wake = pulse_active(self.activity_path, "dashboard.pulse")
+        if wake and not self.wake_seen:
+            socket = QLocalSocket()
+            socket.connectToServer("LeoDashboard-" + Path.home().name)
+            if not socket.waitForConnected(100):
+                self.open_leo()
+            socket.close()
+        self.wake_seen = wake
+        active = wake or is_leo_active(self.activity_path)
         if active and not self.spin_timer.isActive():
             self.spin_clock.start()
             self.spin_timer.start()

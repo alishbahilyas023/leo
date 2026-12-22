@@ -16,6 +16,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         client = OllamaClient(args.model, keep_alive="5m")
+        from PySide6.QtNetwork import QLocalServer
         from PySide6.QtGui import QIcon
         from PySide6.QtWidgets import QApplication
         from desktop.logo import radar_logo
@@ -34,6 +35,20 @@ def main(argv: list[str] | None = None) -> int:
     application.setStyle("Fusion")
     application.setStyleSheet(Path(__file__).with_name("theme.qss").read_text(encoding="utf-8"))
     window = LeoWindow(DesktopSession(client))
+
+    # The badge can only request foregrounding, never send commands.
+    activation = QLocalServer(window)
+    activation.setSocketOptions(QLocalServer.UserAccessOption)
+
+    def activate():
+        while activation.hasPendingConnections():
+            socket = activation.nextPendingConnection()
+            socket.close()
+            socket.deleteLater()
+        window.reveal_dashboard()
+
+    activation.newConnection.connect(activate)
+    activation.listen("LeoDashboard-" + Path.home().name)
 
     def open_active_app(target):
         if window.closing or not window.computer_control.select_active_window(target):
@@ -58,6 +73,9 @@ def main(argv: list[str] | None = None) -> int:
     window.workspace.stop.setToolTip("Esc or Ctrl+Alt+F10 to stop" if shortcut.enabled else "Esc to stop in Local chat")
     window.open_dashboard()
     window.show()
+    from desktop.activity import activity_directory, pulse_active
+    if pulse_active(activity_directory(), "dashboard.pulse"):
+        window.reveal_dashboard()
     if args.active_window and sys.platform == "win32":
         identity = tuple(args.active_window)
         target = next((app for app in windows() if app[:2] == identity), None)

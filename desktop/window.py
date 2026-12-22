@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from desktop.activity import desktop_activity
+from integrations.http import IntegrationError
 from desktop.session import DesktopSession
 from desktop.worker import Decision, Worker
 from desktop.workspace import Workspace
@@ -156,6 +157,18 @@ class LeoWindow(QMainWindow):
     def open_workspace(self):
         self.open_page(self.workspace)
 
+    def reveal_dashboard(self):
+        if self.closing:
+            return
+        if self.dashboard.isVisible():
+            self.dashboard.feeds[0].refresh()
+        self.open_dashboard()
+        self.dashboard_page.verticalScrollBar().setValue(max(0, self.dashboard.feeds[0].y()-50))
+        if self.isMinimized():
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
     def open_dashboard(self):
         self.open_page(self.dashboard_page)
 
@@ -235,7 +248,7 @@ class LeoWindow(QMainWindow):
 
     def _integrations(self) -> QWidget:
         page, layout = self._page_layout(
-            "Integrations", "Connect in the terminal using python -m integrations.setup github-notifications\nor python -m integrations.setup gmail-read CLIENT_JSON"
+            "Integrations", "Run python -m integrations.setup SERVICE in the LEO environment. Use github or github-notifications. For gmail-read and gmail-send, append your Google desktop OAuth client JSON path."
         )
         row = QHBoxLayout()
         for label, command in (
@@ -246,6 +259,10 @@ class LeoWindow(QMainWindow):
             self.action_controls.append(button)
             row.addWidget(button)
         layout.addLayout(row)
+        review = QHBoxLayout()
+        for label, action in (("Review draft", "preview"), ("Approve & send…", "send"), ("Discard draft", "discard")):
+            review.addWidget(_button(label, lambda checked=False, cmd=action: self.mail_command(cmd)))
+        layout.addLayout(review)
         self.integration_output = self._output("Integration results")
         layout.addWidget(self.integration_output, 1)
         command = _entry("/github report OWNER/REPO or /gmail read ID")
@@ -391,6 +408,26 @@ class LeoWindow(QMainWindow):
             self._busy(True)
             self.worker.stop.set()
 
+    def announce_mail(self, text):
+        if self.worker is not None:
+            if self.kind == "wake" and self.status.text() == "Listening for “Hey LEO”":
+                self.pending_announcement = text
+                self.worker.stop.set()
+            return
+        self._start(lambda worker: speak(text, cancel=worker.stop),
+                    "Announcing unread mail", "chat", "speaker")
+
+    def mail_command(self, action):
+        self._page(2)
+        if self.worker is not None:
+            if self.kind == "wake" and self.status.text() == "Listening for “Hey LEO”":
+                self.pending_mail = action
+                self.worker.stop.set()
+            else:
+                self.integration_output.setPlainText("Wait for the current task to finish and try again.")
+            return
+        self.command("/gmail " + action, "integrations")
+
     def command(self, text: str, destination: str = "chat") -> None:
         """Send user input through a single session worker."""
         if destination == "chat" and self.route_browser(text):
@@ -517,6 +554,24 @@ class LeoWindow(QMainWindow):
         worker.update.emit("status", "Thinking")
         timing.advance(State.THINKING)
         timing.mark("thinking_started")
+        from desktop.mail_actions import voice_command
+        try:
+            mail = voice_command(text, self.dashboard.mail_ids)
+        except IntegrationError as exc:
+            worker.update.emit("mail_review", "")
+            worker.update.emit("integrations", str(exc))
+            return "completed"
+        if mail:
+            worker.update.emit("mail_review", "")
+            try:
+                result = self.session.gmail.run(mail, worker.confirm)
+            except IntegrationError as exc:
+                result = str(exc)
+            worker.update.emit("integrations", result)
+            if spoken and not worker.stop.is_set() and self.session.gmail.draft:
+                timing.advance(State.SPEAKING)
+                speak("The email is ready for review. Check the recipient and message before approving.", cancel=worker.stop)
+            return "completed"
         planned = self.session.plan(text, worker.stop)
         if worker.stop.is_set():
             return "canceled"
@@ -614,6 +669,7 @@ class LeoWindow(QMainWindow):
             if worker.stop.is_set():
                 return
             if listen_for_wake_word(cancel=worker.stop) and not worker.stop.is_set():
+                worker.update.emit("dashboard", "")
                 try:
                     self._voice_turn(worker, None, language, spoken, options, detector=detector, wake=True)
                 except VoiceError as exc:
@@ -676,10 +732,15 @@ class LeoWindow(QMainWindow):
 
     @Slot(str, str)
     def _update(self, name: str, value: str) -> None:
-        if name in {"chat", "transcript"}:
+        if name == "dashboard":
+            self.reveal_dashboard()
+        elif name in {"chat", "transcript"}:
             self._append("You · voice" if name == "transcript" else "LEO", value)
         elif name == "memory":
             self.memory_output.setPlainText(value)
+        elif name == "mail_review":
+            self._page(2)
+            self.destination = "integrations"
         elif name == "integrations":
             self.integration_output.setPlainText(value)
         elif name == "folders":
@@ -715,9 +776,15 @@ class LeoWindow(QMainWindow):
         self._busy(False)
         if self.closing:
             self.close()
+        elif getattr(self, "pending_mail", ""):
+            action, self.pending_mail = self.pending_mail, ""
+            self.mail_command(action)
         elif self.pending_text:
             text, self.pending_text = self.pending_text, ""
             self.command(text)
+        elif getattr(self, "pending_announcement", "") and self.dashboard.announce.isChecked():
+            text, self.pending_announcement = self.pending_announcement, ""
+            self.announce_mail(text)
         elif self.wake.isChecked():
             self._arm()
         elif self.status.text() != "Operation failed":

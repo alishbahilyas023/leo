@@ -29,6 +29,8 @@ class GuiTests(unittest.TestCase):
 
     def setUp(self):
         self.enterContext(patch("desktop.activity.activity_directory", return_value=None))
+        self.enterContext(patch("desktop.window.speak"))
+        self.enterContext(patch("desktop.codex_info.snapshot", return_value=({}, "Test model")))
         self.enterContext(patch("desktop.updates.load", return_value=None))
         self.enterContext(patch("desktop.window.SileroStream"))
         self.enterContext(patch("desktop.window.Microphone.status"))
@@ -166,6 +168,20 @@ class GuiTests(unittest.TestCase):
         self.assertEqual([chart.seconds for chart in dashboard.charts], [300, 300])
         dashboard.range_box.setCurrentIndex(0)
         self.assertEqual([chart.seconds for chart in dashboard.charts], [60, 60])
+
+    def test_wake_fronts_dashboard_and_announces_mail_once(self):
+        self.window._update("dashboard", "")
+        dashboard = self.window.dashboard
+        self.assertIs(self.window.pages.currentWidget(), self.window.dashboard_page)
+        self.wait_until(lambda: dashboard.feeds[0].pending is None)
+        rows = [("ab", "Ada <ada@example.org>", "Project review", "")]
+        with patch.object(self.window, "announce_mail") as announce:
+            with patch.object(dashboard.announce, "isChecked", return_value=True):
+                for _ in range(2):
+                    dashboard.receive_mail(rows)
+                    dashboard._refresh()
+            announce.assert_called_once()
+            self.assertIn("Project review", announce.call_args.args[0])
 
     def test_dashboard_brain_tracks_activity_only_while_visible(self):
         self.window.open_dashboard()
