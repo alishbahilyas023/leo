@@ -1,6 +1,6 @@
-"""Vector brain shared by the desktop HUD and floating launcher."""
+"""Side-view neural network for the LEO activity display."""
 
-from math import sin, pi
+from math import pi, sin
 from random import Random
 
 from PySide6.QtCore import QPointF, Qt, QTimer
@@ -8,68 +8,77 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QRadial
 from PySide6.QtWidgets import QWidget
 
 
-def curve(x, y, *segments):
-    path = QPainterPath(QPointF(x, y))
-    for segment in segments:
+def cortex():
+    path = QPainterPath(QPointF(-46, 18))
+    for segment in (
+        (-92, 28, -109, -13, -74, -51),
+        (-45, -86, 19, -91, 55, -61),
+        (91, -39, 111, 17, 77, 34),
+        (73, 55, 48, 62, 26, 48),
+        (12, 38, -33, 61, -46, 18),
+    ):
         path.cubicTo(*segment)
     return path
 
 
-# One hemisphere, reflected across the longitudinal fissure.
-OUTLINE = curve(97, 26, (95, 7, 69, 6, 62, 22), (44, 19, 32, 33, 33, 45),
-                (15, 50, 10, 66, 15, 79), (2, 94, 10, 116, 25, 120),
-                (23, 138, 41, 150, 56, 146), (65, 169, 96, 165, 97, 144),
-                (92, 113, 101, 72, 97, 26))
-FOLDS = (
-    curve(62, 22, (48, 43, 86, 39, 74, 62), (66, 75, 48, 60, 46, 84)),
-    curve(33, 45, (48, 42, 56, 51, 54, 59)),
-    curve(15, 79, (23, 69, 37, 84, 35, 62)),
-    curve(25, 120, (51, 122, 52, 96, 32, 96)),
-    curve(56, 146, (48, 121, 81, 135, 82, 113)),
-    curve(96, 91, (72, 72, 52, 94, 67, 111)),
-    curve(97, 47, (82, 50, 91, 30, 79, 29)),
-    curve(96, 139, (86, 128, 72, 137, 73, 146)),
-)
+def light(p, point, radius, color):
+    glow = QRadialGradient(point, radius)
+    glow.setColorAt(0, QColor("#fff6ce"))
+    glow.setColorAt(.18, QColor(color))
+    glow.setColorAt(1, Qt.transparent)
+    p.setPen(Qt.NoPen)
+    p.setBrush(glow)
+    p.drawEllipse(point, radius, radius)
 
 
-def brain_pixmap(size, detailed=False):
-    image = QPixmap(size, size)
-    image.fill(Qt.transparent)
+def network():
+    """Cache fine filaments once, keeping signal paths for animation."""
     rng = Random(41)
-    with QPainter(image) as p:
+    shape = cortex()
+    core = QPointF(-8, -17)
+    art = QPixmap(960, 672)
+    art.fill(Qt.transparent)
+    nodes = [shape.pointAtPercent(i/155) for i in range(155)]
+    for _ in range(650):
+        point = QPointF(rng.uniform(-95, 95), rng.uniform(-83, 55))
+        if shape.contains(point):
+            nodes.append(point)
+    for i in range(60):
+        nodes.append(QPointF(6 + i*.54 + rng.uniform(-5, 5), 36 + i*.89))
+
+    signals = []
+    with QPainter(art) as p:
         p.setRenderHint(QPainter.Antialiasing)
-        p.scale(size / 200, size / 200)
-        p.translate(0, 14)
-        for tint in ("#42faff", "#4caaff"):
+        p.scale(3, 3)
+        p.translate(160, 112)
+        for index, node in enumerate(nodes):
+            p.setPen(QPen(QColor(103, 191, 255, rng.randint(45, 115)), .42))
+            for other in nodes[index+1:]:
+                if (node-other).manhattanLength() < 18:
+                    p.drawLine(node, other)
+            if index < 155 and index % 3 == 0:
+                outer = node * rng.uniform(1.18, 1.58)
+                p.setPen(QPen(QColor(118, 180, 217, 95), .55, Qt.DotLine))
+                p.drawLine(node, outer)
+                p.setPen(QPen(QColor("#6296b5"), .55))
+                p.drawEllipse(outer, 1.5, 1.5)
+            p.setPen(QPen(QColor(146, 224, 255, 160), .95))
+            p.drawPoint(node)
+        for i in range(105):
+            target = rng.choice(nodes[:-60])
+            path = QPainterPath(core if i < 65 else rng.choice(nodes[:-60]))
+            path.quadTo(QPointF(rng.uniform(-66, 66), rng.uniform(-65, 43)), target)
             p.setBrush(Qt.NoBrush)
-            glow = QRadialGradient(57, 86, 92)
-            glow.setColorAt(0, QColor("#124569"))
-            glow.setColorAt(1, QColor("#031326"))
-            p.fillPath(OUTLINE, glow)
-            if detailed:
-                nodes = [QPointF(rng.uniform(9, 97), rng.uniform(10, 163)) for _ in range(225)]
-                nodes = [node for node in nodes if OUTLINE.contains(node)]
-                p.setPen(QPen(QColor(109, 222, 255, 85), .45))
-                for i, node in enumerate(nodes):
-                    for other in nodes[i + 1:]:
-                        if (node - other).manhattanLength() < 19:
-                            p.drawLine(node, other)
-            for width, alpha in ((11, 22), (6, 48), (1.6 if detailed else 4, 250)):
-                color = QColor(tint)
-                color.setAlpha(alpha)
-                p.setPen(QPen(color, width, Qt.SolidLine, Qt.RoundCap))
-                for path in (OUTLINE, *FOLDS):
-                    p.drawPath(path)
-            p.setPen(Qt.NoPen)
-            for path in FOLDS:
-                pos = path.currentPosition()
-                p.setBrush(QColor(64, 226, 255, 80))
-                p.drawEllipse(pos, 5, 5)
-                p.setBrush(QColor("#deffff"))
-                p.drawEllipse(pos, 2.2, 2.2)
-            p.translate(200, 0)
-            p.scale(-1, 1)
-    return image
+            p.setPen(QPen(QColor(138, 205, 255, 80), .48))
+            p.drawPath(path)
+            if i % 4 == 0:
+                signals.append(path)
+        for node in rng.sample(nodes, 52):
+            color = rng.choice(("#ff4768", "#ff9443", "#ec589d", "#67dfff"))
+            light(p, node, rng.uniform(1.8, 4.5), color)
+        light(p, core, 19, "#ff5639")
+        light(p, core, 8, "#ffc145")
+    return art, signals
 
 
 class BrainDisplay(QWidget):
@@ -77,7 +86,7 @@ class BrainDisplay(QWidget):
         super().__init__()
         self.setAccessibleName("LEO activity")
         self.setFixedHeight(224)
-        self.art = brain_pixmap(672, detailed=True)
+        self.art, self.signals = network()
         self.phase = 0.0
         self.busy = False
         self.pulse = QTimer(self, interval=50)
@@ -99,75 +108,17 @@ class BrainDisplay(QWidget):
         self.busy = active
         self.pulse.setInterval(33 if active else 50)
 
-    def _rings(self, p):
-        for radius, speed, color, width in (
-            (88, -1, "#217991", 1), (94, 1, "#54efff", 3), (106, -2, "#348aff", 2)
-        ):
-            p.save()
-            p.rotate(self.phase * 180 / pi * speed)
-            p.setPen(QPen(QColor(color), width))
-            for start, length in ((0, 51), (56, 8), (75, 38), (126, 42)):
-                for offset in (0, 180):
-                    p.drawArc(-radius, -radius, radius*2, radius*2, (start+offset)*16, length*16)
-            p.restore()
-        p.save()
-        p.setPen(QPen(QColor("#7edaff"), 1))
-        for tick in range(90):
-            p.drawLine(0, 98, 0, 104 if tick % 5 == 0 else 100)
-            p.rotate(4)
-        p.restore()
-
-    def _wave(self, p, half):
-        # Stylized task activity, independent of microphone input.
-        count = max(1, (half-143)//5)
-        for i in range(count):
-            t = i/count
-            envelope = sin(pi*t)**2
-            wave = sin(i*.47 + self.phase*5) * sin(i*.19 - self.phase*3)
-            height = 1 + round((38 if self.busy else 16)*envelope*abs(wave))
-            p.setPen(QPen(QColor("#ffb95e" if self.busy else "#54edff"), 2))
-            p.drawLine(126+i*5, -height, 126+i*5, height)
-
     def paintEvent(self, event):
         with QPainter(self) as p:
             p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-            half = self.width() // 2
-            p.translate(half, 112)
-            p.setPen(QColor(70, 190, 255, 20))
-            for x in range(0, half, 22):
-                for sign in (-1, 1):
-                    p.drawLine(sign*x, -100, sign*x, 100)
-            for y in range(-88, 89, 22):
-                p.drawLine(-half, y, half, y)
-            glow = QRadialGradient(0, 0, 162)
-            glow.setColorAt(0, QColor(0, 192, 255, 135))
-            glow.setColorAt(1, Qt.transparent)
-            p.fillRect(-half, -112, self.width(), 224, glow)
-            for sx in (-1, 1):
-                for sy in (-1, 1):
-                    p.save()
-                    p.scale(sx, sy)
-                    p.setPen(QPen(QColor("#53eaff"), 2))
-                    p.drawPolyline([QPointF(half-38, 96), QPointF(half-18, 96),
-                                    QPointF(half-8, 86), QPointF(half-8, 68)])
-                    for n in range(6):
-                        p.drawLine(half-50-n*6, 96, half-47-n*6, 90)
-                    p.restore()
-            self._rings(p)
-            for side in (-1, 1):
-                p.save()
-                p.scale(side, 1)
-                self._wave(p, half)
-                for sign in (-1, 1):
-                    p.save()
-                    p.scale(1, sign)
-                    p.setPen(QColor("#277893"))
-                    p.drawPolyline([QPointF(99, 48), QPointF(130, 48),
-                                    QPointF(146, 64), QPointF(half-16, 64)])
-                    p.setPen(QPen(QColor("#adfaff"), 3))
-                    if half > 164:
-                        p.drawPoint(146+round((half-162)*(1+sin(self.phase*3+sign))/2), 64)
-                    p.restore()
-                p.restore()
-            radius = 78 + round(2*sin(self.phase*4))
-            p.drawPixmap(-radius, -radius, radius*2, radius*2, self.art)
+            p.translate(self.width()/2, 112)
+            sky = QRadialGradient(0, 0, self.width()*.65)
+            sky.setColorAt(0, QColor("#071e37"))
+            sky.setColorAt(1, QColor("#020c1c"))
+            p.fillRect(-self.width()//2, -112, self.width()+1, 224, sky)
+            p.drawPixmap(-160, -112, 320, 224, self.art)
+            for i, path in enumerate(self.signals):
+                t = (self.phase/(2*pi)*(3+i%4) + i*.618) % 1
+                point = path.pointAtPercent(t)
+                light(p, point, 3.5 if self.busy else 2.3, "#ff9850" if i%3 else "#65dfff")
+            light(p, QPointF(-8, -17), 6 + 2*sin(self.phase*9), "#ffb02a")
